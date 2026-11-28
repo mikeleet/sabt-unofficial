@@ -652,6 +652,19 @@
 
                                     <ContentControl Style="{StaticResource SettingStyle}">
                                         <StackPanel>
+                                            <local:SettingSlider Title="{SLoc SABT_Label_RetractionTension}" Unit="%" Minimum="0.0" Maximum="100.0" Step="0.5" Value="{Binding Settings.RetractionTension, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                            <TextBlock TextWrapping="WrapWithOverflow" Margin="0,0,0,0">
+                                                <Label Content="{SLoc SABT_Label_Retracting}" Margin="-5,0,0,0" FontWeight="Bold" />
+                                                <styles:SHToggleCheckbox IsChecked="{Binding Plugin.IsRetracting, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding Plugin.IsEnabled}" />
+                                            </TextBlock>
+                                            <TextBlock LineHeight="20" TextWrapping="WrapWithOverflow" Margin="5,0,0,5">
+                                                    <local:MarkdownFormattedText Key="SABT_Text_RetractionTension" />
+                                            </TextBlock>
+                                        </StackPanel>
+                                    </ContentControl>
+
+                                    <ContentControl Style="{StaticResource SettingStyle}">
+                                        <StackPanel>
                                             <local:SettingRangeSlider Grid.Column="0" Title="{SLoc SABT_Label_TensionWhileActive}" Unit="%" Minimum="0.0" Maximum="100.0" Step="0.5" LeftValue="{Binding Settings.RestingTension, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" RightValue="{Binding Settings.MaximumTension, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
                                             <TextBlock LineHeight="20" TextWrapping="WrapWithOverflow" Margin="5,0,0,5">
                                                     <local:MarkdownFormattedText Key="SABT_Text_TensionWhileActive" />

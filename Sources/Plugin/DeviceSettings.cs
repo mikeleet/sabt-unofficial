@@ -206,6 +206,23 @@ namespace User.ActiveBeltTensioner
             }
         }
 
+        private double _retractionTension = 30.0;
+        /// <summary>Static tension applied to every belt while retraction is active (via the SABT.RetractBelts / SABT.ToggleRetraction actions)</summary>
+        public double RetractionTension
+        {
+            get { return _retractionTension; }
+            set
+            {
+                double clampedValue = Math.Max(0.0, Math.Min(100.0, value));
+
+                if (Math.Abs(_retractionTension - clampedValue) > double.Epsilon)
+                {
+                    _retractionTension = clampedValue;
+                    InvokePropertyChange(nameof(RetractionTension));
+                }
+            }
+        }
+
         private double _restingTension = 15.0;
         public double RestingTension
         {

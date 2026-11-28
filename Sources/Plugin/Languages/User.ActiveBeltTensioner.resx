@@ -774,4 +774,15 @@ Motor **#{0}** ({1}) kept spinning without resistance ({2}).
 
 Check the belts, clamps and cords before enabling effects again.</value>
   </data>
+  <data name="SABT_Label_RetractionTension" xml:space="preserve">
+    <value>Retraction Tension</value>
+  </data>
+  <data name="SABT_Label_Retracting" xml:space="preserve">
+    <value>Retract Now</value>
+  </data>
+  <data name="SABT_Text_RetractionTension" xml:space="preserve">
+    <value>• A static tension applied to every belt while retraction is active (e.g. to hold the belts tight while getting in or out), overriding the telemetry effects
+• Trigger it with the **SABT.RetractBelts** action (active while the button is held) or **SABT.ToggleRetraction**; adjust it with **SABT.IncreaseRetractionTension** / **SABT.DecreaseRetractionTension**
+• Only works while effects are enabled; it fades in and out over 0.4 s and is cleared when effects are disabled</value>
+  </data>
 </root>

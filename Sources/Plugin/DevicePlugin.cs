@@ -92,9 +92,57 @@ namespace User.ActiveBeltTensioner
                         });
 
                         _hasBeenInactive = true;
+
+                        IsRetracting = false;
                     }
                 }
             }
+        }
+
+        private volatile bool _isRetracting = false;
+        /// <summary>Whether the static <see cref="DeviceSettings.RetractionTension"/> currently overrides the telemetry-driven tension (upstream issue #90)</summary>
+        public bool IsRetracting
+        {
+            get { return _isRetracting; }
+            set
+            {
+                if (value && !_isEnabled)
+                {
+                    Logging.Current.Info("SABT: Ignoring retraction request while effects are disabled");
+
+                    return;
+                }
+
+                if (_isRetracting != value)
+                {
+                    _isRetracting = value;
+                    OnPropertyChanged(nameof(IsRetracting));
+                }
+            }
+        }
+
+        /// <summary>Milliseconds over which retraction fades in and out, so the belts are not yanked</summary>
+        private const double _retractionFadeMilliseconds = 400.0;
+        private double _retractionBlend = 0.0;
+
+        /// <summary>Blends the given belt targets towards the retraction tension according to the current retraction state</summary>
+        private void ApplyRetraction(double elapsedMilliseconds, ref double leftShoulder, ref double rightShoulder, ref double leftWaist, ref double rightWaist)
+        {
+            double step = Math.Max(0.0, elapsedMilliseconds) / _retractionFadeMilliseconds;
+
+            _retractionBlend = ClampTo(_retractionBlend + (_isRetracting ? step : -step), 0.0, 1.0);
+
+            if (_retractionBlend <= 0.0)
+            {
+                return;
+            }
+
+            double retraction = Settings.RetractionTension / 100.0;
+
+            leftShoulder += (retraction * (Settings.LeftShoulderStrength / 100.0) - leftShoulder) * _retractionBlend;
+            rightShoulder += (retraction * (Settings.RightShoulderStrength / 100.0) - rightShoulder) * _retractionBlend;
+            leftWaist += (retraction * (Settings.LeftWaistStrength / 100.0) - leftWaist) * _retractionBlend;
+            rightWaist += (retraction * (Settings.RightWaistStrength / 100.0) - rightWaist) * _retractionBlend;
         }
 
         private string _currentGame = string.Empty;
@@ -362,8 +410,59 @@ namespace User.ActiveBeltTensioner
                 }
             );
 
+            pluginManager.AddAction(
+                actionName: "SABT.RetractBelts",
+                actionStart: (PluginManager manager, string input) => {
+                    DoOnMainThread(devicePlugin =>
+                    {
+                        Logging.Current.Info("SABT: Retracting belts from external input (held)");
+
+                        devicePlugin.IsRetracting = true;
+                    });
+                },
+                actionEnd: (PluginManager manager, string input) => {
+                    DoOnMainThread(devicePlugin =>
+                    {
+                        Logging.Current.Info("SABT: Releasing belt retraction from external input");
+
+                        devicePlugin.IsRetracting = false;
+                    });
+                }
+            );
+            pluginManager.AddAction(
+                actionName: "SABT.ToggleRetraction",
+                actionStart: (PluginManager manager, string input) => {
+                    DoOnMainThread(devicePlugin =>
+                    {
+                        Logging.Current.Info("SABT: Toggling belt retraction from external input");
+
+                        devicePlugin.IsRetracting = !devicePlugin.IsRetracting;
+                    });
+                }
+            );
+            pluginManager.AddAction(
+                actionName: "SABT.IncreaseRetractionTension",
+                actionStart: (PluginManager manager, string input) => {
+                    DoOnMainThread(devicePlugin =>
+                    {
+                        devicePlugin.Settings.RetractionTension += devicePlugin.Settings.ControlStep;
+                    });
+                }
+            );
+            pluginManager.AddAction(
+                actionName: "SABT.DecreaseRetractionTension",
+                actionStart: (PluginManager manager, string input) => {
+                    DoOnMainThread(devicePlugin =>
+                    {
+                        devicePlugin.Settings.RetractionTension -= devicePlugin.Settings.ControlStep;
+                    });
+                }
+            );
+
             // Expose Properties
             pluginManager.AttachDelegate("SABT.IsEnabled", typeof(DevicePlugin), () => IsEnabled);
+            pluginManager.AttachDelegate("SABT.IsRetracting", typeof(DevicePlugin), () => IsRetracting);
+            pluginManager.AttachDelegate("SABT.RetractionTension", typeof(DevicePlugin), () => Settings.RetractionTension);
             pluginManager.AttachDelegate("SABT.IdleTension", typeof(DevicePlugin), () => Settings.IdleTension);
             pluginManager.AttachDelegate("SABT.RestingTension", typeof(DevicePlugin), () => Settings.RestingTension);
             pluginManager.AttachDelegate("SABT.MaximumTension", typeof(DevicePlugin), () => Settings.MaximumTension);
@@ -633,9 +732,11 @@ namespace User.ActiveBeltTensioner
                 try
                 {
                     // Send Telemetry To Physics Calculator
+                    long millisecondsSinceLastCalculation = _controlLoopStopwatch.ElapsedMilliseconds - latestPhysicsCalculationTime;
+
                     _physicsCalculator.CalculateForcesAndTorques(
                         telemetrySnapshot,
-                        _controlLoopStopwatch.ElapsedMilliseconds - latestPhysicsCalculationTime,
+                        millisecondsSinceLastCalculation,
                         out double leftShoulderTarget,
                         out double rightShoulderTarget,
                         out double leftWaistTarget,
@@ -643,6 +744,15 @@ namespace User.ActiveBeltTensioner
                     );
 
                     latestPhysicsCalculationTime = _controlLoopStopwatch.ElapsedMilliseconds;
+
+                    // Apply Static Retraction Tension (Upstream Issue #90)
+                    ApplyRetraction(
+                        millisecondsSinceLastCalculation,
+                        ref leftShoulderTarget,
+                        ref rightShoulderTarget,
+                        ref leftWaistTarget,
+                        ref rightWaistTarget
+                    );
 
                     // Check Game State & Tab Focus
                     if (telemetrySnapshot.IsActive && SelectedTabIndex == 2)
