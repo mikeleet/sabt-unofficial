@@ -791,4 +791,31 @@ Check the belts, clamps and cords before enabling effects again.</value>
   <data name="SABT_Tooltip_ThermalLimit" xml:space="preserve">
     <value>Torque allowed by thermal throttling (lowest across motors): 100% = no throttling, lower values mean the motors are hot and output is being reduced</value>
   </data>
+  <data name="SABT_Button_ImportProfiles" xml:space="preserve">
+    <value>Import Profiles</value>
+  </data>
+  <data name="SABT_Button_ExportAllProfiles" xml:space="preserve">
+    <value>Export All Profiles</value>
+  </data>
+  <data name="SABT_Button_Export" xml:space="preserve">
+    <value>Export</value>
+  </data>
+  <data name="SABT_Message_ProfileExportFailed" xml:space="preserve">
+    <value>#Export Failed
+The profile file could not be written.</value>
+  </data>
+  <data name="SABT_Message_ProfileImportInvalid" xml:space="preserve">
+    <value>#Import Failed
+The file is not a valid SABT profile file, so nothing was imported:</value>
+  </data>
+  <data name="SABT_Message_ProfileImportOverwrite" xml:space="preserve">
+    <value>#Replace Existing Profiles?
+**{0}** imported profile(s) match a game/vehicle that already has a profile.
+
+Replace them with the imported values? (**No** keeps your existing profiles and imports only the new ones.)</value>
+  </data>
+  <data name="SABT_Message_ProfileImportDone" xml:space="preserve">
+    <value>#Profiles Imported
+**{0}** added, **{1}** replaced, **{2}** skipped.</value>
+  </data>
 </root>

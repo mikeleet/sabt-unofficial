@@ -1023,6 +1023,67 @@ namespace User.ActiveBeltTensioner
             }
         }
 
+        /// <summary>Adds imported profiles (upstream issue #121); profiles matching an existing game/vehicle are replaced only when <paramref name="overwrite"/> is set</summary>
+        /// <returns>The number of profiles added, replaced and skipped</returns>
+        public (int added, int replaced, int skipped) ImportProfiles(IEnumerable<ProfileRecord> records, bool overwrite)
+        {
+            int added = 0, replaced = 0, skipped = 0;
+
+            lock (_profilesLock)
+            {
+                foreach (ProfileRecord record in records)
+                {
+                    GameTuningProfile incoming = ProfileTransfer.ToProfile(record);
+                    GameTuningProfile existing = Profiles.FirstOrDefault(p => p.GetKey() == incoming.GetKey());
+
+                    if (existing != null)
+                    {
+                        if (!overwrite)
+                        {
+                            skipped++;
+
+                            continue;
+                        }
+
+                        foreach (string name in ProfileTransfer.TuningPropertyNames)
+                        {
+                            existing.SetTuningProperty(name, typeof(GameTuningProfile).GetProperty(name).GetValue(incoming));
+                        }
+
+                        if (!existing.IsDefault)
+                        {
+                            existing.GameLabel = incoming.GameLabel;
+                            existing.VehicleLabel = incoming.VehicleLabel;
+                        }
+
+                        replaced++;
+
+                        continue;
+                    }
+
+                    if (incoming.IsDefault)
+                    {
+                        skipped++;
+
+                        continue;
+                    }
+
+                    Profiles.Add(incoming);
+                    added++;
+                }
+            }
+
+            Logging.Current.Info($"SABT: Imported profiles ({added} added, {replaced} replaced, {skipped} skipped)");
+
+            GameTuningProfile active = GetActiveProfile();
+
+            ChangeActiveProfile(active);
+
+            Persist?.Invoke();
+
+            return (added, replaced, skipped);
+        }
+
         /// <summary>Sorts and deduplicates the profiles collection</summary>
         private void CleanProfiles()
         {

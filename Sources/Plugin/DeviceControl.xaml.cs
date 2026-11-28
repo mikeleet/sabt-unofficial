@@ -1,8 +1,9 @@
-﻿using SimHub;
+using SimHub;
 using SimHub.Plugins.Devices;
 using System;
 using System.ComponentModel;
 using System.IO;
+using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
@@ -199,6 +200,104 @@ namespace User.ActiveBeltTensioner
             if (((FrameworkElement)sender).Tag is GameTuningProfile profile)
             {
                 _plugin.Settings.RemoveProfile(profile);
+            }
+        }
+
+        private void ExportProfile(object sender, RoutedEventArgs e)
+        {
+            if (((FrameworkElement)sender).Tag is GameTuningProfile profile)
+            {
+                string name = profile.IsDefault ? "Default" : $"{profile.GameLabel} {profile.VehicleLabel}".Replace("✱", "").Trim();
+
+                WriteProfileFile(new[] { profile }, "SABT Profile - " + name + ".json");
+            }
+        }
+
+        private void ExportAllProfiles(object sender, RoutedEventArgs e)
+        {
+            WriteProfileFile(_plugin.Settings.Profiles.ToArray(), "SABT Profiles.json");
+        }
+
+        private void WriteProfileFile(GameTuningProfile[] profiles, string suggestedName)
+        {
+            foreach (char invalid in Path.GetInvalidFileNameChars())
+            {
+                suggestedName = suggestedName.Replace(invalid, '_');
+            }
+
+            var dialog = new Microsoft.Win32.SaveFileDialog
+            {
+                FileName = suggestedName,
+                DefaultExt = ".json",
+                Filter = "SABT profiles (*.json)|*.json|All files (*.*)|*.*"
+            };
+
+            if (dialog.ShowDialog() != true)
+            {
+                return;
+            }
+
+            try
+            {
+                File.WriteAllText(dialog.FileName, ProfileTransfer.Export(profiles, _plugin.Settings.PluginVersion));
+
+                Logging.Current.Info($"SABT: Exported {profiles.Length} profile(s) to '{dialog.FileName}'");
+            }
+            catch (Exception exception)
+            {
+                Logging.Current.Error($"SABT: Profile export failed ({exception.Message})");
+
+                ForegroundPrompt.ShowDialog(SLoc.GetValue("SABT_Message_ProfileExportFailed") + "\n[[" + exception.Message + "]]", "Prompt.Settings.png", false);
+            }
+        }
+
+        private void ImportProfiles(object sender, RoutedEventArgs e)
+        {
+            var dialog = new Microsoft.Win32.OpenFileDialog
+            {
+                DefaultExt = ".json",
+                Filter = "SABT profiles (*.json)|*.json|All files (*.*)|*.*"
+            };
+
+            if (dialog.ShowDialog() != true)
+            {
+                return;
+            }
+
+            try
+            {
+                if (new FileInfo(dialog.FileName).Length > 2 * 1024 * 1024)
+                {
+                    throw new InvalidDataException("The file is larger than 2 MB");
+                }
+
+                var records = ProfileTransfer.Parse(File.ReadAllText(dialog.FileName), DevicePlugin.ValidateUpshiftingModifiers, out var errors);
+
+                if (errors.Count > 0)
+                {
+                    string shown = string.Join("\n", errors.Take(10)) + (errors.Count > 10 ? $"\n(+{errors.Count - 10} more)" : string.Empty);
+
+                    ForegroundPrompt.ShowDialog(SLoc.GetValue("SABT_Message_ProfileImportInvalid") + "\n\n" + shown.Replace("_", "-").Replace("*", "x"), "Prompt.Settings.png", false);
+
+                    return;
+                }
+
+                int conflicts = records.Count(r => _plugin.Settings.FindProfile(r.Game, r.Vehicle) != null);
+                bool overwrite = conflicts > 0 && ForegroundPrompt.ShowDialog(
+                    string.Format(SLoc.GetValue("SABT_Message_ProfileImportOverwrite"), conflicts),
+                    "Prompt.Settings.png",
+                    true
+                );
+
+                var (added, replaced, skipped) = _plugin.Settings.ImportProfiles(records, overwrite);
+
+                ForegroundPrompt.ShowDialog(string.Format(SLoc.GetValue("SABT_Message_ProfileImportDone"), added, replaced, skipped), "Prompt.Settings.png", false);
+            }
+            catch (Exception exception)
+            {
+                Logging.Current.Error($"SABT: Profile import failed ({exception.Message})");
+
+                ForegroundPrompt.ShowDialog(SLoc.GetValue("SABT_Message_ProfileImportInvalid") + "\n[[" + exception.Message + "]]", "Prompt.Settings.png", false);
             }
         }
 
