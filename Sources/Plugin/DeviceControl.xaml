@@ -826,6 +826,10 @@
                                                     <Label Content="{SLoc SABT_Legend_Torque}" d:Content="Plot" Foreground="#119eda" VerticalAlignment="Center" />
                                                     <styles:SHToggleCheckbox IsChecked="{Binding Settings.ShowTorquePlot, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
                                                 </StackPanel>
+                                                <StackPanel Orientation="Horizontal" Margin="0,0,0,0">
+                                                    <Label Content="{SLoc SABT_Legend_ThermalLimit}" d:Content="Plot" Foreground="#ff9800" VerticalAlignment="Center" ToolTip="{SLoc SABT_Tooltip_ThermalLimit}" />
+                                                    <styles:SHToggleCheckbox IsChecked="{Binding Settings.ShowThermalPlot, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                                </StackPanel>
                                             </StackPanel>
 
                                         </StackPanel>

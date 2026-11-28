@@ -770,6 +770,9 @@ namespace User.ActiveBeltTensioner
             return true;
         }
 
+        /// <summary>The fraction of requested torque currently allowed by thermal throttling (1.0 = unrestricted)</summary>
+        public double ThermalOutput { get; internal set; } = 1.0;
+
         private readonly RunawayDetector _runawayDetector = new RunawayDetector();
         private long _lastRunawaySampleTicks = 0;
 

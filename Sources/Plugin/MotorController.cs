@@ -864,6 +864,25 @@ namespace User.ActiveBeltTensioner
             get { return _plugin.Settings; }
         }
 
+        /// <summary>The lowest thermal output allowance (0-100%) across connected, mapped motors; 100 means no throttling (upstream issue #112)</summary>
+        public double ThermalOutputPercent
+        {
+            get
+            {
+                double lowest = 1.0;
+
+                foreach (Motor motor in Motors)
+                {
+                    if (motor.IsConnected && motor.Mapping.Key != Motor.MotorMapping.Unused.Key)
+                    {
+                        lowest = Math.Min(lowest, motor.ThermalOutput);
+                    }
+                }
+
+                return lowest * 100.0;
+            }
+        }
+
         private int _isHandlingRunaway = 0;
 
         /// <summary>Stops every motor and disables effects because the given motor appears to spin without load (belt, clamp or cord failure; upstream issue #105)</summary>
@@ -1084,6 +1103,17 @@ namespace User.ActiveBeltTensioner
 
                             outputReduction = 0.0;
                         }
+
+                        if (
+                            (motor.Temperature ?? 0) < _plugin.Settings.ReducedOutputTemperature &&
+                            (motor.Status.Key == Motor.MotorStatus.Overheating.Key || motor.Status.Key == Motor.MotorStatus.Overheated.Key)
+                        )
+                        {
+                            // Cooled Down Again
+                            motor.Status = Motor.MotorStatus.Connected;
+                        }
+
+                        motor.ThermalOutput = outputReduction;
 
                         // Map Torque Output
                         double motorTorque = 0.0;

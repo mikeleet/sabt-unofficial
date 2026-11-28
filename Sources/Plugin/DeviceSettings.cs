@@ -687,6 +687,20 @@ namespace User.ActiveBeltTensioner
             }
         }
 
+        private bool _showThermalPlot = true;
+        public bool ShowThermalPlot
+        {
+            get { return _showThermalPlot; }
+            set
+            {
+                if (_showThermalPlot != value)
+                {
+                    _showThermalPlot = value;
+                    InvokePropertyChange(nameof(ShowThermalPlot));
+                }
+            }
+        }
+
         private double _telemetryGraphHeight = 500.0;
         public double TelemetryGraphHeight
         {

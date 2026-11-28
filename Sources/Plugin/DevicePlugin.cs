@@ -622,7 +622,8 @@ namespace User.ActiveBeltTensioner
                 e.PropertyName == nameof(Settings.ShowSurgePlot) ||
                 e.PropertyName == nameof(Settings.ShowSwayPlot) ||
                 e.PropertyName == nameof(Settings.ShowHeavePlot) ||
-                e.PropertyName == nameof(Settings.ShowTorquePlot)
+                e.PropertyName == nameof(Settings.ShowTorquePlot) ||
+                e.PropertyName == nameof(Settings.ShowThermalPlot)
             )
             {
                 UpdateTelemetryGraphFilters();
@@ -1078,6 +1079,7 @@ namespace User.ActiveBeltTensioner
         private LineSeries _leftShoulderSeries;
         private LineSeries _rightWaistSeries;
         private LineSeries _rightShoulderSeries;
+        private LineSeries _thermalSeries;
 
         private LineAnnotation _surgeMinimumAnnotation;
         private LineAnnotation _surgeMaximumAnnotation;
@@ -1127,6 +1129,7 @@ namespace User.ActiveBeltTensioner
             OxyColor red = OxyColor.Parse("#f44336");
             OxyColor green = OxyColor.Parse("#357c38");
             OxyColor yellow = OxyColor.Parse("#ffd03a");
+            OxyColor orange = OxyColor.Parse("#ff9800");
 
             TelemetryGraphModel = new PlotModel {
                 Title = " ",
@@ -1211,6 +1214,7 @@ namespace User.ActiveBeltTensioner
             _rightWaistSeries = AddTelemetryLine(_torqueAxisKey, SLoc.GetValue("SABT_Legend_RightWaistTorque"), darkerBlue);
             _leftShoulderSeries = AddTelemetryLine(_torqueAxisKey, SLoc.GetValue("SABT_Legend_LeftShoulderTorque"), lighterBlue);
             _rightShoulderSeries = AddTelemetryLine(_torqueAxisKey, SLoc.GetValue("SABT_Legend_RightShoulderTorque"), lighterBlue);
+            _thermalSeries = AddTelemetryLine(_torqueAxisKey, SLoc.GetValue("SABT_Legend_ThermalLimit"), orange, LineStyle.Dash);
 
             _targetDividerAnnotation = new LineAnnotation
             {
@@ -1323,6 +1327,10 @@ namespace User.ActiveBeltTensioner
             {
                 _rightShoulderSeries.IsVisible = Settings.ShowTorquePlot;
             }
+            if (_thermalSeries != null)
+            {
+                _thermalSeries.IsVisible = Settings.ShowThermalPlot;
+            }
 
             TelemetryGraphModel.InvalidatePlot(true);
 
@@ -1341,6 +1349,7 @@ namespace User.ActiveBeltTensioner
             _rightWaistSeries.Points.Add(new DataPoint(x, rightwaistTorque * 100));
             _leftShoulderSeries.Points.Add(new DataPoint(x, leftShoulderTorque * 100));
             _rightShoulderSeries.Points.Add(new DataPoint(x, rightShoulderTorque * 100));
+            _thermalSeries.Points.Add(new DataPoint(x, MotorController?.ThermalOutputPercent ?? 100.0));
 
             if (_surgeSeries.Points.Count > _maximumPlotPoints)
             {
@@ -1351,6 +1360,7 @@ namespace User.ActiveBeltTensioner
                 _rightWaistSeries.Points.RemoveAt(0);
                 _leftShoulderSeries.Points.RemoveAt(0);
                 _rightShoulderSeries.Points.RemoveAt(0);
+                _thermalSeries.Points.RemoveAt(0);
             }
 
             double leftWaistTorqueClamped = ClampTo(leftwaistTorque, 0.0, 1.0);
