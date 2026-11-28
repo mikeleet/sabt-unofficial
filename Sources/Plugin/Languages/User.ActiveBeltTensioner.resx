@@ -438,7 +438,10 @@ For more documentation, to report a bug or contribute, consult the project **Git
 https://github.com/GeorgeWilkins/Simple-Active-Belt-Tensioner
 
 For questions, discussions and sharing of builds, join our **Discord** channel:
-https://discord.gg/YwW3TvEJEv</value>
+https://discord.gg/YwW3TvEJEv
+
+Unofficial v2 build (auto-reconnect, stability work, Korean translation) by **mikeleet**:
+https://github.com/mikeleet/sabt-unofficial</value>
   </data>
   <data name="SABT_Message_ResetWarning" xml:space="preserve">
     <value>#Reset Everything
@@ -562,7 +565,8 @@ You can then use the **Controls And Events** menu to assign your input devices t
   <data name="SABT_Text_Profiles" xml:space="preserve">
     <value>• When **Auto-Switching** is enabled, the most appropriate tuning profile will be automatically loaded for the current game and vehicle class
 • You can copy an existing profile to the currently active game (and/or vehicle class), using it as the basis for further tuning
-• Vehicle class profiles cannot be created if the game does not report a vehicle class or model</value>
+• Vehicle class profiles cannot be created if the game does not report a vehicle class or model
+• Use **Import Profiles** / **Export** to share profiles as JSON files</value>
   </data>
   <data name="SABT_Text_Tuning" xml:space="preserve">
     <value>• With **Auto-Tuning** enabled, the **Limit** sliders below will automatically adjust to match the game telemetry
@@ -592,7 +596,8 @@ Setting an appropriate thermal throttling range above can protect your parts fro
   </data>
   <data name="SABT_Text_Smoothing" xml:space="preserve">
     <value>• Applies a smoothing effect to all tension output
-• Some effects will ignore this setting (e.g. **Engine RPM**)</value>
+• Some effects will ignore this setting (e.g. **Engine RPM**)
+• Without a back-driving protection unit, raise the smoothing if the motors judder or briefly reverse</value>
   </data>
   <data name="SABT_Label_TensionWhileIdle" xml:space="preserve">
     <value>While Idle (Not In Game)</value>
