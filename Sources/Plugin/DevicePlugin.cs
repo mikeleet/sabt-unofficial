@@ -739,7 +739,18 @@ namespace User.ActiveBeltTensioner
                                 continue;
                             }
 
-                            motorController.Connect();
+                            if (!motorController.Connect())
+                            {
+                                ForegroundPrompt.ShowDialog(
+                                    SLoc.GetValue("SABT_Message_ConnectionFailed") + "\n[[" + (motorController.LastConnectionError ?? SLoc.GetValue("SABT_Error_Unknown")) + "]]",
+                                    "Prompt.Controller.Board.png",
+                                    false
+                                );
+
+                                IsEnabled = false;
+
+                                continue;
+                            }
 
                             if (!motorController.HasAnyMappings)
                             {

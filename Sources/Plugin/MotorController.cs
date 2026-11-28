@@ -312,6 +312,8 @@ namespace User.ActiveBeltTensioner
                 {
                     Logging.Current.Warn("SABT: Invalid device selection (no motor controller with VID_1A86&PID_55D3 is present)");
 
+                    LastConnectionError = SLoc.GetValue("SABT_Error_NoController");
+
                     EndAction(action);
 
                     return false;
@@ -340,17 +342,23 @@ namespace User.ActiveBeltTensioner
 
                             didConnect = true;
 
+                            LastConnectionError = null;
+
                             break;
                         }
                         catch (UnauthorizedAccessException ex)
                         {
                             Logging.Current.Warn("SABT: Serial port access failure (" + (retry++) + "/" + retries + "): " + ex.Message);
 
+                            LastConnectionError = string.Format(SLoc.GetValue("SABT_Error_PortInUse"), Device.Port);
+
                             Thread.Sleep(150);
                         }
                         catch (IOException ex)
                         {
                             Logging.Current.Warn("SABT: Serial I/O open failure (" + (retry++) + "/" + retries + "): " + ex.Message);
+
+                            LastConnectionError = string.Format(SLoc.GetValue("SABT_Error_PortIO"), Device.Port, ex.Message);
 
                             Thread.Sleep(300);
                         }
@@ -594,6 +602,261 @@ namespace User.ActiveBeltTensioner
             {
                 _plugin.IsEnabled = false;
             }
+        }
+
+        private string _lastConnectionError = null;
+        /// <summary>A human-readable reason for the most recent failure to open the serial port (null after a successful connection)</summary>
+        public string LastConnectionError
+        {
+            get { return _lastConnectionError; }
+            private set
+            {
+                if (_lastConnectionError != value)
+                {
+                    _lastConnectionError = value;
+                    InvokePropertyChange(nameof(LastConnectionError));
+                }
+            }
+        }
+
+        /// <summary>Runs a step-by-step connection check (device enumeration, port access, raw replies from motor identifiers 1-4) and returns a plain-text report with hints</summary>
+        /// <remarks>Effects must be disabled. See upstream issue #111 for the failure modes this distinguishes</remarks>
+        public string RunDiagnostics()
+        {
+            var report = new System.Text.StringBuilder();
+            var hints = new List<string>();
+
+            report.AppendLine("SABT connection diagnostics (" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture) + ", plugin " + typeof(MotorController).Assembly.GetName().Version + ")");
+
+            if (_plugin.IsEnabled)
+            {
+                report.AppendLine("Effects are enabled; disable them before running diagnostics.");
+
+                return report.ToString();
+            }
+
+            StartAction(out string action);
+
+            bool openedHere = false;
+
+            try
+            {
+                // 1. Serial Ports & Matching Devices
+                string[] portNames = SerialPort.GetPortNames().OrderBy(p => p, StringComparer.OrdinalIgnoreCase).ToArray();
+                report.AppendLine("1. Serial ports present: " + (portNames.Length > 0 ? string.Join(", ", portNames) : "none"));
+
+                DetectDevices(true);
+
+                if (Devices.Length < 1)
+                {
+                    report.AppendLine("2. Motor controller (USB VID 1A86, PID 55D3): NOT FOUND");
+                    hints.Add("Windows does not see the Waveshare controller. Check the USB cable and port (no hub), that the board's USB/ESP32 selector switch is on USB, and that the CH343 driver is installed (Device Manager > Ports).");
+
+                    return Finish(report, hints);
+                }
+
+                foreach (DeviceInstance device in Devices)
+                {
+                    report.AppendLine("2. Motor controller: " + device.Name + (ReferenceEquals(device, Device) ? " (selected)" : string.Empty));
+                }
+
+                if (Devices.Length > 1)
+                {
+                    hints.Add("More than one matching controller is connected; make sure the selected serial port is the one wired to the motors.");
+                }
+
+                // 2. Port Access
+                lock (_serialLock)
+                {
+                    if (_serialPort == null || !_serialPort.IsOpen)
+                    {
+                        try
+                        {
+                            _serialPort?.Dispose();
+                            _serialPort = CreateSerialPort(Device.Port);
+                            _serialPort.Open();
+                            openedHere = true;
+
+                            report.AppendLine("3. Opened " + Device.Port + " at 115200 baud: OK");
+                        }
+                        catch (UnauthorizedAccessException exception)
+                        {
+                            report.AppendLine("3. Opening " + Device.Port + ": ACCESS DENIED (" + exception.Message + ")");
+                            hints.Add("Another program holds the serial port. Close serial monitors and the Waveshare tools, and exclude this port from SimHub's Arduino scan (Arduino > settings > disable scanning or add a port exception).");
+
+                            return Finish(report, hints);
+                        }
+                        catch (Exception exception)
+                        {
+                            report.AppendLine("3. Opening " + Device.Port + ": FAILED (" + exception.Message + ")");
+                            hints.Add("The port could not be opened. Unplug and re-plug the controller, then run the diagnostics again.");
+
+                            return Finish(report, hints);
+                        }
+                    }
+                    else
+                    {
+                        report.AppendLine("3. " + Device.Port + " is already open by the plugin: OK");
+                    }
+                }
+
+                // 3. Raw Probe Of Each Motor Identifier
+                int respondingMotors = 0;
+                int silentIdentifiers = 0;
+                int garbledIdentifiers = 0;
+
+                foreach (Motor motor in Motors)
+                {
+                    byte[] tx = new byte[10];
+                    tx[0] = motor.Identifier;
+                    tx[1] = 0x74;
+                    tx[9] = Motor.CalculateChecksum(tx, 9);
+
+                    int count = ProbeRaw(tx, 300, out byte[] rx);
+                    string mapping = motor.Mapping.Key == Motor.MotorMapping.Unused.Key ? "unused" : "mapped to " + motor.Mapping.Label;
+
+                    if (count == 0)
+                    {
+                        silentIdentifiers++;
+                        report.AppendLine($"4. Motor #{motor.Identifier} ({mapping}): no reply (0 bytes)");
+
+                        if (motor.Mapping.Key != Motor.MotorMapping.Unused.Key)
+                        {
+                            hints.Add($"Motor #{motor.Identifier} is mapped but silent: check its power and data cable, or set its identifier again (Assign).");
+                        }
+
+                        continue;
+                    }
+
+                    bool isValid = count >= 10 && rx[0] == motor.Identifier && Motor.CalculateChecksum(rx, 9) == rx[9];
+
+                    if (!isValid)
+                    {
+                        garbledIdentifiers++;
+                        report.AppendLine($"4. Motor #{motor.Identifier} ({mapping}): invalid reply, {count} bytes ({BitConverter.ToString(rx, 0, Math.Min(count, 10))})");
+
+                        continue;
+                    }
+
+                    respondingMotors++;
+
+                    short velocity = (short)((rx[4] << 8) | rx[5]);
+                    string mode = rx[1] == 0x01 ? "torque" : rx[1] == 0x02 ? "velocity" : rx[1] == 0x03 ? "position" : "0x" + rx[1].ToString("X2");
+                    string error = rx[8] == 0 ? "none" : "0x" + rx[8].ToString("X2");
+
+                    report.AppendLine($"4. Motor #{motor.Identifier} ({mapping}): OK, mode {mode}, {rx[6]} C, {velocity} rpm, error {error}");
+
+                    if (rx[8] != 0)
+                    {
+                        hints.Add($"Motor #{motor.Identifier} reports error code 0x{rx[8]:X2} (see the DDSM115 manual); power-cycle the motors.");
+                    }
+
+                    if (motor.Mapping.Key == Motor.MotorMapping.Unused.Key)
+                    {
+                        hints.Add($"Motor #{motor.Identifier} responds but is not mapped to a belt; choose its belt in the configuration table.");
+                    }
+                }
+
+                if (respondingMotors == 0 && garbledIdentifiers == 0)
+                {
+                    hints.Add("Commands are sent but nothing comes back. If the motors still move when tested, the controller's receive path is not reaching the PC: check the USB/ESP32 switch, the RX LED, reseat the motor data cable; a separate USB-RS485 adapter on the motor data lines is a known workaround. Motors that never had an identifier set will also stay silent: use Assign with one motor plugged in.");
+                }
+                else if (garbledIdentifiers > 0)
+                {
+                    hints.Add("Some replies were corrupted. Check for loose data cables, another device on the same bus, or a power supply that sags under load.");
+                }
+
+                if (respondingMotors > 0 && !HasAnyMappings)
+                {
+                    hints.Add("Motors respond, but none are mapped to a belt yet.");
+                }
+            }
+            catch (Exception exception)
+            {
+                report.AppendLine("Diagnostics aborted: " + exception.Message);
+            }
+            finally
+            {
+                if (openedHere)
+                {
+                    lock (_serialLock)
+                    {
+                        try
+                        {
+                            _serialPort.Close();
+                            _serialPort.Dispose();
+                        }
+                        catch { }
+
+                        _serialPort = null;
+                    }
+                }
+
+                EndAction(action);
+            }
+
+            return Finish(report, hints);
+        }
+
+        private static string Finish(System.Text.StringBuilder report, List<string> hints)
+        {
+            report.AppendLine(hints.Count > 0 ? "Hints:" : "No problems found.");
+
+            foreach (string hint in hints.Distinct())
+            {
+                report.AppendLine("- " + hint);
+            }
+
+            string text = report.ToString();
+
+            Logging.Current.Info("SABT: " + text);
+
+            return text;
+        }
+
+        /// <summary>Writes the given frame and collects whatever bytes arrive within the timeout (up to 10), without validation</summary>
+        /// <returns>The number of bytes received</returns>
+        private int ProbeRaw(byte[] tx, int timeout, out byte[] rx)
+        {
+            rx = new byte[10];
+            int received = 0;
+
+            lock (_serialLock)
+            {
+                if (_serialPort == null || !_serialPort.IsOpen)
+                {
+                    return 0;
+                }
+
+                try
+                {
+                    _serialPort.DiscardInBuffer();
+                    _serialPort.Write(tx, 0, tx.Length);
+                }
+                catch
+                {
+                    return 0;
+                }
+
+                long startedAt = System.Diagnostics.Stopwatch.GetTimestamp();
+                long timeoutTicks = (long)(timeout * System.Diagnostics.Stopwatch.Frequency / 1000.0);
+
+                while (received < rx.Length && (System.Diagnostics.Stopwatch.GetTimestamp() - startedAt) < timeoutTicks)
+                {
+                    try
+                    {
+                        int b = _serialPort.ReadByte();
+
+                        if (b >= 0)
+                        {
+                            rx[received++] = (byte)b;
+                        }
+                    }
+                    catch (TimeoutException) { }
+                }
+            }
+
+            return received;
         }
 
         private int _isReconnecting = 0;

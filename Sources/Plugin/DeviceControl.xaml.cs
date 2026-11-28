@@ -231,6 +231,44 @@ namespace User.ActiveBeltTensioner
             );
         }
 
+        private void RunConnectionDiagnostics(object sender, RoutedEventArgs e)
+        {
+            if (_plugin.IsEnabled)
+            {
+                if (!ForegroundPrompt.ShowDialog(
+                    SLoc.GetValue("SABT_Message_DisableBeforeDiagnostics"),
+                    "Prompt.Controller.Board.png",
+                    true
+                ))
+                {
+                    return;
+                }
+
+                _plugin.IsEnabled = false;
+            }
+
+            _plugin.DoWithoutWaiting(
+                devicePlugin =>
+                {
+                    string report = devicePlugin.MotorController.RunDiagnostics();
+
+                    Application.Current?.Dispatcher.Invoke(() =>
+                    {
+                        try { Clipboard.SetText(report); } catch { }
+                    });
+
+                    // Underscores & Asterisks Would Be Read As Formatting By The Prompt
+                    string displayed = report.Replace("_", "-").Replace("*", "x");
+
+                    ForegroundPrompt.ShowDialog(
+                        SLoc.GetValue("SABT_Message_DiagnosticsResult") + "\n" + displayed,
+                        "Prompt.Controller.Board.png",
+                        false
+                    );
+                }
+            );
+        }
+
         private void CopyLogToClipboard(object sender, RoutedEventArgs e)
         {
             try

@@ -718,4 +718,35 @@ If you are not using a **back-driving protection unit**, pulling on the belts ca
 
 Use **Run Connection Diagnostics** (Configuration tab) for details.</value>
   </data>
+  <data name="SABT_Button_RunDiagnostics" xml:space="preserve">
+    <value>Run Connection Diagnostics</value>
+  </data>
+  <data name="SABT_Message_DisableBeforeDiagnostics" xml:space="preserve">
+    <value>#Disable Effects?
+The connection diagnostics talk to the motors directly, so effects must be disabled first.
+
+Disable effects and continue?</value>
+  </data>
+  <data name="SABT_Message_DiagnosticsResult" xml:space="preserve">
+    <value>#Connection Diagnostics
+The report below has also been copied to your clipboard (paste it into a GitHub issue if you need help).</value>
+  </data>
+  <data name="SABT_Message_ConnectionFailed" xml:space="preserve">
+    <value>#Connection Failed
+The serial port of the motor controller could not be opened, so effects have been disabled.
+
+Use **Run Connection Diagnostics** on the Configuration tab for a step-by-step check.</value>
+  </data>
+  <data name="SABT_Error_NoController" xml:space="preserve">
+    <value>No motor controller found (USB VID 1A86 / PID 55D3). Check the USB cable, the USB/ESP32 switch on the board and the CH343 driver.</value>
+  </data>
+  <data name="SABT_Error_PortInUse" xml:space="preserve">
+    <value>Access to {0} was denied: another program is using the port (SimHub's Arduino scan, a serial monitor or the Waveshare tools).</value>
+  </data>
+  <data name="SABT_Error_PortIO" xml:space="preserve">
+    <value>{0} could not be opened ({1}). Unplug and re-plug the controller.</value>
+  </data>
+  <data name="SABT_Error_Unknown" xml:space="preserve">
+    <value>Unknown error (see the SimHub log).</value>
+  </data>
 </root>
