@@ -220,7 +220,10 @@ namespace User.ActiveBeltTensioner
             }
         }
 
-        private SerialPort _serialPort;
+        private ISerialTransport _serialPort;
+
+        /// <summary>The host serial/USB access (replaced by a simulated environment in the fault tests)</summary>
+        public IHardwareEnvironment Hardware { get; set; } = new SystemHardwareEnvironment();
 
 
         private readonly DevicePlugin _plugin;
@@ -262,18 +265,9 @@ namespace User.ActiveBeltTensioner
         }
 
         /// <summary>Initializes and returns a serial port object with the given port name</summary>
-        private SerialPort CreateSerialPort(string portName)
+        private ISerialTransport CreateSerialPort(string portName)
         {
-            return new SerialPort(portName, 115200)
-            {
-                Parity = Parity.None,
-                StopBits = StopBits.One,
-                ReadTimeout = 10,
-                WriteTimeout = 100,
-                DtrEnable = false,
-                RtsEnable = false,
-                NewLine = "\n"
-            };
+            return Hardware.CreateTransport(portName);
         }
 
         /// <summary>Opens the selected serial port; checking motor communication automatically if enabled</summary>
@@ -294,7 +288,7 @@ namespace User.ActiveBeltTensioner
 
             lock (_serialLock)
             {
-                if (_serialPort != null && _serialPort.IsOpen && Device != null)
+                if (IsPortOpen() && Device != null)
                 {
                     Logging.Current.Info("SABT: Serial port already open on device: " + Device.Name);
 
@@ -330,15 +324,25 @@ namespace User.ActiveBeltTensioner
                     {
                         try
                         {
-                            _serialPort?.Dispose();
+                            try { _serialPort?.Dispose(); } catch { }
+                            _serialPort = null;
 
-                            if (Array.IndexOf(SerialPort.GetPortNames(), Device.Port) < 0)
+                            if (Array.IndexOf(Hardware.GetPortNames(), Device.Port) < 0)
                             {
-                                throw new IOException("device port mismatch");
+                                // The Controller May Have Re-Enumerated On Another COM Port: Re-Discover It By VID/PID
+                                DetectDevices(true);
+
+                                if (Device == null || Array.IndexOf(Hardware.GetPortNames(), Device.Port) < 0)
+                                {
+                                    throw new IOException("device port mismatch");
+                                }
+
+                                Logging.Current.Info("SABT: Controller re-discovered on " + Device.Port);
                             }
 
                             _serialPort = CreateSerialPort(Device.Port);
                             _serialPort.Open();
+                            _isPortFaulted = false;
 
                             didConnect = true;
 
@@ -372,7 +376,7 @@ namespace User.ActiveBeltTensioner
 
                     if (!didConnect)
                     {
-                        _serialPort?.Dispose();
+                        try { _serialPort?.Dispose(); } catch { }
                         _serialPort = null;
                     }
                 }
@@ -380,11 +384,15 @@ namespace User.ActiveBeltTensioner
                 {
                     Logging.Current.Warn("SABT: Serial communication error (" + exception.Message + ")");
 
-                    ForegroundPrompt.ShowDialog(
-                        SLoc.GetValue("SABT_Message_SerialConnectionError") + "\n[[" + exception.Message + "]]",
-                        "Prompt.Controller.Board.png",
-                        false
-                    );
+                    LastConnectionError = exception.Message;
+
+                    if (!IsReconnecting)
+                    {
+                        // Never Block The Caller (Possibly The Control Loop) While Holding The Serial Lock
+                        string message = SLoc.GetValue("SABT_Message_SerialConnectionError") + "\n[[" + exception.Message + "]]";
+
+                        System.Threading.Tasks.Task.Run(() => ForegroundPrompt.ShowDialog(message, "Prompt.Controller.Board.png", false));
+                    }
                 }
             }
 
@@ -402,7 +410,7 @@ namespace User.ActiveBeltTensioner
         /// <returns>Whether all motors were successfully connected (or marked as unused)</returns>
         public bool Check()
         {
-            if (!_plugin.PluginManager.IsSimHubLicenceValid && !_hasNotifiedOfLicense)
+            if (_plugin.PluginManager != null && !_plugin.PluginManager.IsSimHubLicenceValid && !_hasNotifiedOfLicense)
             {
                 _hasNotifiedOfLicense = true;
 
@@ -550,25 +558,20 @@ namespace User.ActiveBeltTensioner
 
             lock (_serialLock)
             {
-                if (_serialPort != null && _serialPort.IsOpen)
+                if (IsPortOpen() && shouldStop)
                 {
-                    if (shouldStop)
+                    foreach (Motor motor in Motors)
                     {
-                        foreach (Motor motor in Motors)
-                        {
-                            motor.Stop();
-                        }
+                        motor.Stop();
                     }
+                }
 
-                    try
-                    {
-                        _serialPort.Close();
-                        _serialPort.Dispose();
-                    }
-                    catch
-                    {
-                        Logging.Current.Warn("SABT: Serial port release failure");
-                    }
+                if (_serialPort != null)
+                {
+                    try { _serialPort.Close(); } catch { Logging.Current.Warn("SABT: Serial port release failure"); }
+                    try { _serialPort.Dispose(); } catch { }
+
+                    _serialPort = null;
                 }
             }
 
@@ -584,20 +587,19 @@ namespace User.ActiveBeltTensioner
         /// <summary>Stops all motor activity immediately; optionally also disabling effects</summary>
         public void Stop(bool disableEffects = false)
         {
-            if (_serialPort == null || !_serialPort.IsOpen)
+            if (IsPortOpen())
             {
-                return;
+                StartAction(out string action);
+
+                foreach (Motor motor in Motors)
+                {
+                    motor.Stop();
+                }
+
+                EndAction(action);
             }
 
-            StartAction(out string action);
-
-            foreach (Motor motor in Motors)
-            {
-                motor.Stop();
-            }
-
-            EndAction(action);
-
+            // Disable Effects Even When The Port Is Gone (Otherwise A Dead Port Would Leave Effects Nominally Enabled)
             if (disableEffects)
             {
                 _plugin.IsEnabled = false;
@@ -642,7 +644,7 @@ namespace User.ActiveBeltTensioner
             try
             {
                 // 1. Serial Ports & Matching Devices
-                string[] portNames = SerialPort.GetPortNames().OrderBy(p => p, StringComparer.OrdinalIgnoreCase).ToArray();
+                string[] portNames = Hardware.GetPortNames().OrderBy(p => p, StringComparer.OrdinalIgnoreCase).ToArray();
                 report.AppendLine("1. Serial ports present: " + (portNames.Length > 0 ? string.Join(", ", portNames) : "none"));
 
                 DetectDevices(true);
@@ -668,13 +670,14 @@ namespace User.ActiveBeltTensioner
                 // 2. Port Access
                 lock (_serialLock)
                 {
-                    if (_serialPort == null || !_serialPort.IsOpen)
+                    if (!IsPortOpen())
                     {
                         try
                         {
-                            _serialPort?.Dispose();
+                            try { _serialPort?.Dispose(); } catch { }
                             _serialPort = CreateSerialPort(Device.Port);
                             _serialPort.Open();
+                            _isPortFaulted = false;
                             openedHere = true;
 
                             report.AppendLine("3. Opened " + Device.Port + " at 115200 baud: OK");
@@ -823,7 +826,7 @@ namespace User.ActiveBeltTensioner
 
             lock (_serialLock)
             {
-                if (_serialPort == null || !_serialPort.IsOpen)
+                if (!IsPortOpen())
                 {
                     return 0;
                 }
@@ -833,8 +836,10 @@ namespace User.ActiveBeltTensioner
                     _serialPort.DiscardInBuffer();
                     _serialPort.Write(tx, 0, tx.Length);
                 }
-                catch
+                catch (Exception exception)
                 {
+                    ReportPortFault(exception);
+
                     return 0;
                 }
 
@@ -853,6 +858,12 @@ namespace User.ActiveBeltTensioner
                         }
                     }
                     catch (TimeoutException) { }
+                    catch (Exception exception)
+                    {
+                        ReportPortFault(exception);
+
+                        break;
+                    }
                 }
             }
 
@@ -930,6 +941,7 @@ namespace User.ActiveBeltTensioner
         }
 
         private int _isReconnecting = 0;
+        private volatile bool _isShuttingDown = false;
 
         /// <summary>Whether an automatic reconnection sequence is currently running</summary>
         public bool IsReconnecting
@@ -937,21 +949,64 @@ namespace User.ActiveBeltTensioner
             get { return Volatile.Read(ref _isReconnecting) == 1; }
         }
 
-        /// <summary>Handles a motor that exceeded its consecutive communication failure limit</summary>
-        /// <remarks>Effects are always disabled; when auto-reconnect is enabled a background sequence then tries to restore communication and re-enable effects without the activation warning</remarks>
-        internal void HandleConnectionLoss(Motor motor)
+        private int _reconnectAttempt = 0;
+        /// <summary>The current auto-reconnect attempt (0 when idle), for the status display</summary>
+        public int ReconnectAttempt
         {
-            Logging.Current.Warn($"SABT: #{motor.Identifier} motor exceeded the communication failure limit (disabling effects)");
+            get { return _reconnectAttempt; }
+            private set
+            {
+                if (_reconnectAttempt != value)
+                {
+                    _reconnectAttempt = value;
+                    InvokePropertyChange(nameof(ReconnectAttempt));
+                }
+            }
+        }
+
+        /// <summary>The longest wait between auto-reconnect attempts (the delay doubles after each failed attempt up to this)</summary>
+        public const int MaximumReconnectDelayMilliseconds = 30000;
+
+        /// <summary>Returns the wait before the given (1-based) reconnect attempt: the base delay doubled per failed attempt, capped</summary>
+        public static int GetReconnectDelay(double baseSeconds, int attempt)
+        {
+            double delay = Math.Max(0.5, baseSeconds) * 1000.0 * Math.Pow(2.0, Math.Min(Math.Max(attempt - 1, 0), 16));
+
+            return (int)Math.Min(delay, MaximumReconnectDelayMilliseconds);
+        }
+
+        /// <summary>Stops any running reconnect sequence and blocks new ones (called when the plugin ends)</summary>
+        public void Shutdown()
+        {
+            _isShuttingDown = true;
+        }
+
+        /// <summary>Handles the loss of motor communication (a motor exceeded its failure limit, every mapped motor dropped out, or the serial port failed/disappeared)</summary>
+        /// <remarks>Effects are always disabled first; when auto-reconnect is enabled a background sequence then retries with exponential backoff (re-discovering the controller by VID/PID) and re-enables effects without the activation warning. No dialog is shown while it retries, so a game never loses focus</remarks>
+        internal void HandleConnectionLoss(Motor motor, string reason = null)
+        {
+            string cause = motor != null
+                ? $"#{motor.Identifier} motor exceeded the communication failure limit"
+                : (reason ?? "motor communication lost");
+
+            bool wasEnabled = _plugin.IsEnabled;
+
+            Logging.Current.Warn($"SABT: {cause} (disabling effects{(wasEnabled ? string.Empty : ", effects were already off")})");
 
             Stop(true);
 
+            if (_isShuttingDown)
+            {
+                return;
+            }
+
             if (!_plugin.Settings.IsAutoReconnectEnabled)
             {
-                ForegroundPrompt.ShowDialog(
+                System.Threading.Tasks.Task.Run(() => ForegroundPrompt.ShowDialog(
                     SLoc.GetValue("SABT_Message_MotorConnectionLoss"),
                     "Prompt.Pulley.png",
                     false
-                );
+                ));
 
                 return;
             }
@@ -965,69 +1020,110 @@ namespace User.ActiveBeltTensioner
 
             InvokePropertyChange(nameof(IsReconnecting));
 
-            System.Threading.Tasks.Task.Run(() =>
+            System.Threading.Tasks.Task.Run(() => RunReconnectSequence(wasEnabled));
+        }
+
+        /// <summary>The auto-reconnect loop; never throws</summary>
+        private void RunReconnectSequence(bool shouldReEnable)
+        {
+            bool didReconnect = false;
+            int attempts = (int)_plugin.Settings.AutoReconnectAttempts;
+            int attempt = 0;
+
+            try
             {
-                bool didReconnect = false;
-                int attempts = (int)_plugin.Settings.AutoReconnectAttempts;
-                int delay = (int)(_plugin.Settings.AutoReconnectDelay * 1000.0);
-
-                try
+                while (attempts <= 0 || attempt < attempts)
                 {
-                    for (int attempt = 1; attempt <= attempts; attempt++)
-                    {
-                        Thread.Sleep(delay);
+                    attempt++;
+                    ReconnectAttempt = attempt;
 
-                        if (_plugin.IsEnabled)
+                    int delay = GetReconnectDelay(_plugin.Settings.AutoReconnectDelay, attempt);
+
+                    Logging.Current.Info($"SABT: Auto-reconnect attempt {attempt}{(attempts > 0 ? "/" + attempts : string.Empty)} in {delay} ms...");
+
+                    // Wait In Small Slices So Cancellation Is Prompt
+                    for (int waited = 0; waited < delay; waited += 100)
+                    {
+                        Thread.Sleep(Math.Min(100, delay - waited));
+
+                        if (ShouldCancelReconnect(out string why))
                         {
-                            Logging.Current.Info("SABT: Effects were re-enabled manually; cancelling auto-reconnect");
+                            Logging.Current.Info("SABT: Auto-reconnect cancelled (" + why + ")");
 
                             return;
                         }
+                    }
 
-                        Logging.Current.Info($"SABT: Auto-reconnect attempt {attempt}/{attempts}...");
+                    try
+                    {
+                        didReconnect = TryReconnect();
+                    }
+                    catch (Exception exception)
+                    {
+                        Logging.Current.Warn("SABT: Auto-reconnect attempt error (" + exception.Message + ")");
 
-                        if (TryReconnect())
-                        {
-                            didReconnect = true;
-
-                            break;
-                        }
-
-                        Logging.Current.Warn($"SABT: Auto-reconnect attempt {attempt}/{attempts} failed");
+                        didReconnect = false;
                     }
 
                     if (didReconnect)
                     {
-                        Logging.Current.Info("SABT: Auto-reconnect succeeded (re-enabling effects)");
+                        break;
+                    }
+
+                    Logging.Current.Warn($"SABT: Auto-reconnect attempt {attempt} failed" + (LastConnectionError != null ? " (" + LastConnectionError + ")" : string.Empty));
+                }
+
+                if (didReconnect)
+                {
+                    if (shouldReEnable && !ShouldCancelReconnect(out _))
+                    {
+                        Logging.Current.Info($"SABT: Auto-reconnect succeeded after {attempt} attempt(s) (re-enabling effects, tension ramps in)");
 
                         _plugin.EnableWithoutWarning();
                     }
                     else
                     {
-                        Logging.Current.Warn($"SABT: Auto-reconnect gave up after {attempts} attempts (effects remain disabled)");
-
-                        ForegroundPrompt.ShowDialog(
-                            SLoc.GetValue("SABT_Message_AutoReconnectFailed"),
-                            "Prompt.Pulley.png",
-                            false
-                        );
+                        Logging.Current.Info($"SABT: Auto-reconnect succeeded after {attempt} attempt(s)");
                     }
                 }
-                catch (Exception exception)
+                else
                 {
-                    Logging.Current.Error($"SABT: Auto-reconnect error ({exception.Message})\nStack: {exception.StackTrace}");
-                }
-                finally
-                {
-                    Volatile.Write(ref _isReconnecting, 0);
+                    Logging.Current.Warn($"SABT: Auto-reconnect gave up after {attempt} attempts (effects remain disabled)");
 
-                    InvokePropertyChange(nameof(IsReconnecting));
+                    System.Threading.Tasks.Task.Run(() => ForegroundPrompt.ShowDialog(
+                        SLoc.GetValue("SABT_Message_AutoReconnectFailed"),
+                        "Prompt.Pulley.png",
+                        false
+                    ));
                 }
-            });
+            }
+            catch (Exception exception)
+            {
+                Logging.Current.Error($"SABT: Auto-reconnect error ({exception.Message})\nStack: {exception.StackTrace}");
+            }
+            finally
+            {
+                ReconnectAttempt = 0;
+
+                Volatile.Write(ref _isReconnecting, 0);
+
+                InvokePropertyChange(nameof(IsReconnecting));
+            }
         }
 
-        /// <summary>Closes and re-opens the serial port (re-detecting the controller in case it re-enumerated), then checks every motor</summary>
-        /// <returns>Whether every mapped motor responded and at least one mapped motor is connected</returns>
+        private bool ShouldCancelReconnect(out string reason)
+        {
+            reason = _isShuttingDown ? "plugin ending"
+                : !_plugin.Settings.IsAutoReconnectEnabled ? "auto-reconnect switched off"
+                : _plugin.IsEnabled ? "effects were enabled manually"
+                : null;
+
+            return reason != null;
+        }
+
+        /// <summary>Closes and re-opens the serial port (re-detecting the controller by VID/PID in case it re-enumerated on another COM port), then checks every motor</summary>
+        /// <remarks>Motor-to-belt mappings are never touched here (upstream issue #116)</remarks>
+        /// <returns>Whether the port is open and at least one mapped motor responds (mapped motors that stay silent are retried individually while running)</returns>
         public bool TryReconnect()
         {
             Disconnect(false);
@@ -1039,13 +1135,17 @@ namespace User.ActiveBeltTensioner
                 return false;
             }
 
-            bool didCheck = Check();
+            Check();
 
-            return didCheck && Motors.Any(m => m.IsConnected && m.Mapping.Key != Motor.MotorMapping.Unused.Key);
+            return IsPortOpen() && Motors.Any(m => m.IsConnected && m.Mapping.Key != Motor.MotorMapping.Unused.Key);
         }
 
+        private long _portUnavailableSinceTicks = 0;
+        private readonly long _portUnavailableGraceTicks = System.Diagnostics.Stopwatch.Frequency * 2; // 2 s
+        private readonly long _motorRecoveryIntervalTicks = System.Diagnostics.Stopwatch.Frequency * 2; // 2 s
+
         /// <summary>Sends the given torque values (as fractions of maximum torque) to the motors, cycling through motors to reduce bus conflicts</summary>
-        /// <remarks>Periodically checks motor status and applies thermal throttling if necessary</remarks>
+        /// <remarks>Periodically checks motor status and applies thermal throttling if necessary. Mapped motors that dropped out are re-probed every 2 s; when the port is gone (or every mapped motor dropped out) for over a second while effects are enabled, the connection-loss handling (auto-reconnect) starts</remarks>
         /// <returns>Whether the motor commands were sent successfully (if applicable)</returns>
         public bool? SetTorques(
             double shoulderLeft,
@@ -1054,107 +1154,176 @@ namespace User.ActiveBeltTensioner
             double waistRight
         )
         {
-            if (_serialPort == null || !_serialPort.IsOpen)
+            long currentTicks = System.Diagnostics.Stopwatch.GetTimestamp();
+
+            bool anyMappedConnected = Motors.Any(m => m.IsConnected && m.Mapping.Key != Motor.MotorMapping.Unused.Key);
+
+            if (!IsPortOpen() || (!anyMappedConnected && HasAnyMappings))
             {
-                return false;
+                if (_plugin.IsEnabled && !IsReconnecting)
+                {
+                    if (_portUnavailableSinceTicks == 0)
+                    {
+                        _portUnavailableSinceTicks = currentTicks;
+                    }
+                    else if (currentTicks - _portUnavailableSinceTicks >= _portUnavailableGraceTicks)
+                    {
+                        _portUnavailableSinceTicks = 0;
+
+                        HandleConnectionLoss(null, !IsPortOpen()
+                            ? (_isPortFaulted ? "serial port fault (USB disconnected or re-enumerated?)" : "serial port is not open")
+                            : "no mapped motor is responding");
+
+                        return false;
+                    }
+                }
+
+                if (!IsPortOpen())
+                {
+                    return false;
+                }
+            }
+            else
+            {
+                _portUnavailableSinceTicks = 0;
             }
 
             StartAction(out string action);
 
-            long currentTicks = System.Diagnostics.Stopwatch.GetTimestamp();
-
-            if (currentTicks - _lastCommandTicks >= _motorCommandTicks)
+            try
             {
-                bool hasCommanded = false;
-
-                while (!hasCommanded)
+                if (currentTicks - _lastCommandTicks >= _motorCommandTicks)
                 {
-                    // Handle Motor Status
-                    Motor motor = Motors.First(m => m.Identifier == _motorCommandIdentifier);
+                    bool hasCommanded = false;
 
-                    if (motor.IsConnected && motor.Mapping.Key != Motor.MotorMapping.Unused.Key)
+                    while (!hasCommanded)
                     {
-                        // Query Motor Status
-                        if (currentTicks - _lastQueryTicks >= _motorQueryTicks)
-                        {
-                            motor.Query(true);
+                        // Handle Motor Status
+                        Motor motor = Motors.First(m => m.Identifier == _motorCommandIdentifier);
 
-                            _lastQueryTicks = currentTicks;
+                        if (!motor.IsConnected && motor.Mapping.Key != Motor.MotorMapping.Unused.Key)
+                        {
+                            // Re-Probe A Mapped Motor That Dropped Out (Fast Timeouts, Rate-Limited)
+                            if (currentTicks - motor.LastRecoveryTicks >= _motorRecoveryIntervalTicks)
+                            {
+                                motor.LastRecoveryTicks = currentTicks;
+
+                                if (motor.TryQuickRecover())
+                                {
+                                    Logging.Current.Info($"SABT: #{motor.Identifier} motor recovered (torque ramps in)");
+                                }
+
+                                hasCommanded = true;
+
+                                _lastCommandTicks = currentTicks;
+                            }
+                        }
+                        else if (motor.IsConnected && motor.Mapping.Key != Motor.MotorMapping.Unused.Key)
+                        {
+                            // Query Motor Status (Short Timeout: Replies Take ~3 ms, A Long Wait Would Stall Every Belt)
+                            if (currentTicks - _lastQueryTicks >= _motorQueryTicks)
+                            {
+                                motor.Query(true, 30);
+
+                                _lastQueryTicks = currentTicks;
+                            }
+
+                            // Apply Thermal Throttling
+                            int reductionRange = _plugin.Settings.StoppedOutputTemperature - _plugin.Settings.ReducedOutputTemperature;
+                            double outputReduction = 1.0;
+
+                            if (motor.Temperature >= _plugin.Settings.ReducedOutputTemperature)
+                            {
+                                motor.Status = Motor.MotorStatus.Overheating;
+
+                                double motorReduction = Math.Max(0.0, Math.Min(1.0,
+                                    (_plugin.Settings.StoppedOutputTemperature - (motor.Temperature ?? 0)) / (double)reductionRange
+                                ));
+
+                                outputReduction = Math.Min(outputReduction, motorReduction);
+                            }
+
+                            if (motor.Temperature >= _plugin.Settings.StoppedOutputTemperature)
+                            {
+                                motor.Status = Motor.MotorStatus.Overheated;
+
+                                outputReduction = 0.0;
+                            }
+
+                            if (
+                                (motor.Temperature ?? 0) < _plugin.Settings.ReducedOutputTemperature &&
+                                (motor.Status.Key == Motor.MotorStatus.Overheating.Key || motor.Status.Key == Motor.MotorStatus.Overheated.Key)
+                            )
+                            {
+                                // Cooled Down Again
+                                motor.Status = Motor.MotorStatus.Connected;
+                            }
+
+                            motor.ThermalOutput = outputReduction;
+
+                            // Map Torque Output
+                            double motorTorque = 0.0;
+                            if (motor.Mapping.Key == Motor.MotorMapping.LeftShoulder.Key)
+                            {
+                                motorTorque = shoulderLeft * outputReduction;
+                            }
+                            else if (motor.Mapping.Key == Motor.MotorMapping.RightShoulder.Key)
+                            {
+                                motorTorque = shoulderRight * outputReduction;
+                            }
+                            else if (motor.Mapping.Key == Motor.MotorMapping.LeftWaist.Key)
+                            {
+                                motorTorque = waistLeft * outputReduction;
+                            }
+                            else if (motor.Mapping.Key == Motor.MotorMapping.RightWaist.Key)
+                            {
+                                motorTorque = waistRight * outputReduction;
+                            }
+
+                            // Send Command
+                            motor.SetTorque(motorTorque);
+
+                            hasCommanded = true;
+
+                            _lastCommandTicks = currentTicks;
                         }
 
-                        // Apply Thermal Throttling
-                        int reductionRange = _plugin.Settings.StoppedOutputTemperature - _plugin.Settings.ReducedOutputTemperature;
-                        double outputReduction = 1.0;
-
-                        if (motor.Temperature >= _plugin.Settings.ReducedOutputTemperature)
+                        // Select Next Motor
+                        if (++_motorCommandIdentifier > 4)
                         {
-                            motor.Status = Motor.MotorStatus.Overheating;
+                            hasCommanded = true;
 
-                            double motorReduction = Math.Max(0.0, Math.Min(1.0,
-                                (_plugin.Settings.StoppedOutputTemperature - (motor.Temperature ?? 0)) / (double)reductionRange
-                            ));
-
-                            outputReduction = Math.Min(outputReduction, motorReduction);
+                            _motorCommandIdentifier = 1;
                         }
-
-                        if (motor.Temperature >= _plugin.Settings.StoppedOutputTemperature)
-                        {
-                            motor.Status = Motor.MotorStatus.Overheated;
-
-                            outputReduction = 0.0;
-                        }
-
-                        if (
-                            (motor.Temperature ?? 0) < _plugin.Settings.ReducedOutputTemperature &&
-                            (motor.Status.Key == Motor.MotorStatus.Overheating.Key || motor.Status.Key == Motor.MotorStatus.Overheated.Key)
-                        )
-                        {
-                            // Cooled Down Again
-                            motor.Status = Motor.MotorStatus.Connected;
-                        }
-
-                        motor.ThermalOutput = outputReduction;
-
-                        // Map Torque Output
-                        double motorTorque = 0.0;
-                        if (motor.Mapping.Key == Motor.MotorMapping.LeftShoulder.Key)
-                        {
-                            motorTorque = shoulderLeft * outputReduction;
-                        }
-                        else if (motor.Mapping.Key == Motor.MotorMapping.RightShoulder.Key)
-                        {
-                            motorTorque = shoulderRight * outputReduction;
-                        }
-                        else if (motor.Mapping.Key == Motor.MotorMapping.LeftWaist.Key)
-                        {
-                            motorTorque = waistLeft * outputReduction;
-                        }
-                        else if (motor.Mapping.Key == Motor.MotorMapping.RightWaist.Key)
-                        {
-                            motorTorque = waistRight * outputReduction;
-                        }
-
-                        // Send Command
-                        motor.SetTorque(motorTorque);
-                        
-                        hasCommanded = true;
-
-                        _lastCommandTicks = currentTicks;
-                    }
-
-                    // Select Next Motor
-                    if (++_motorCommandIdentifier > 4)
-                    {
-                        hasCommanded = true;
-
-                        _motorCommandIdentifier = 1;
                     }
                 }
             }
-
-            EndAction(action);
+            finally
+            {
+                EndAction(action);
+            }
 
             return true;
+        }
+        /// <summary>Runs a manual motor action (shake/tension test) as a tracked action, so the control loop does not command the motors at the same time (old fork behaviour); never throws</summary>
+        public bool RunExclusive(Func<bool> motorAction, [CallerMemberName] string name = "")
+        {
+            StartAction(out string action, name);
+
+            try
+            {
+                return motorAction();
+            }
+            catch (Exception exception)
+            {
+                Logging.Current.Warn("SABT: Motor action failed (" + exception.Message + ")");
+
+                return false;
+            }
+            finally
+            {
+                EndAction(action);
+            }
         }
 
         /// <summary>Records the (optionally) given action name as being in-progress. Uses the parent caller name if omitted</summary>
@@ -1189,16 +1358,18 @@ namespace User.ActiveBeltTensioner
         {
             int bytes = 0;
 
-            if (_serialPort == null)
-            {
-                return bytes;
-            }
-
             lock (_serialLock)
             {
+                if (_serialPort == null || !IsPortOpen())
+                {
+                    return bytes;
+                }
+
                 try
                 {
-                    while (_serialPort.BytesToRead > 0)
+                    int guard = 4096;
+
+                    while (_serialPort.BytesToRead > 0 && guard-- > 0)
                     {
                         if (_serialPort.ReadByte() != -1)
                         {
@@ -1206,37 +1377,110 @@ namespace User.ActiveBeltTensioner
                         }
                     }
                 }
-                catch { }
+                catch (TimeoutException) { }
+                catch (Exception exception)
+                {
+                    ReportPortFault(exception);
+                }
             }
 
             return bytes;
         }
 
+        private volatile bool _isPortFaulted = false;
+        private long _lastFaultLogTicks = 0;
+        private long _suppressedFaultLogs = 0;
+
+        /// <summary>Whether the serial port threw an I/O error (typically the USB device was removed or re-enumerated) since it was last opened</summary>
+        public bool IsPortFaulted
+        {
+            get { return _isPortFaulted; }
+        }
+
+        /// <summary>Reads <see cref="ISerialTransport.IsOpen" /> without letting a broken driver throw</summary>
+        private bool IsPortOpen()
+        {
+            try
+            {
+                return _serialPort != null && _serialPort.IsOpen && !_isPortFaulted;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        /// <summary>Records a serial I/O failure: the port is closed (so every caller sees it as unavailable) and the failure is logged at most once per second</summary>
+        /// <remarks>Must be called with <see cref="_serialLock" /> held</remarks>
+        private void ReportPortFault(Exception exception)
+        {
+            if (!_isPortFaulted)
+            {
+                _isPortFaulted = true;
+
+                Logging.Current.Warn("SABT: Serial port fault (" + exception.GetType().Name + ": " + exception.Message + "); closing the port");
+
+                try { _serialPort?.Close(); } catch { }
+                try { _serialPort?.Dispose(); } catch { }
+            }
+            else
+            {
+                LogRateLimited("SABT: Serial port fault repeated (" + exception.GetType().Name + ")");
+            }
+        }
+
+        /// <summary>Logs a warning at most once per second, counting the suppressed messages</summary>
+        internal void LogRateLimited(string message)
+        {
+            long now = System.Diagnostics.Stopwatch.GetTimestamp();
+
+            if (now - Interlocked.Read(ref _lastFaultLogTicks) >= System.Diagnostics.Stopwatch.Frequency)
+            {
+                Interlocked.Exchange(ref _lastFaultLogTicks, now);
+                long suppressed = Interlocked.Exchange(ref _suppressedFaultLogs, 0);
+
+                Logging.Current.Warn(message + (suppressed > 0 ? $" (+{suppressed} similar suppressed)" : string.Empty));
+            }
+            else
+            {
+                Interlocked.Increment(ref _suppressedFaultLogs);
+            }
+        }
+
         /// <summary>Sends the given bytes over the serial port connection, then waits for a response and populates the given response buffer</summary>
-        /// <remarks>The timeout may be customised and the verification of the checksum can be disabled if needed</remarks>
+        /// <remarks>The timeout may be customised and the verification of the checksum can be disabled if needed. Never throws: serial I/O errors mark the port as faulted and return false</remarks>
         /// <returns>Whether the motor responded as expected</returns>
         public bool WriteFrameReadFrame(byte[] tx, byte[] rx, int timeout = 5, bool shouldValidate = true, bool shouldLog = false)
         {
-            if (_serialPort == null || !_serialPort.IsOpen)
-            {
-                Logging.Current.Warn("SABT: Serial port is not avaiable or not open");
-
-                return false;
-            }
-
             lock (_serialLock)
             {
+                if (!IsPortOpen())
+                {
+                    LogRateLimited("SABT: Serial port is not available or not open");
+
+                    return false;
+                }
+
                 try
                 {
-                    while (_serialPort.BytesToRead > 0)
+                    int guard = 4096;
+
+                    while (_serialPort.BytesToRead > 0 && guard-- > 0)
                     {
                         _serialPort.ReadByte();
                     }
 
                     _serialPort.Write(tx, 0, tx.Length);
                 }
-                catch
+                catch (TimeoutException)
                 {
+                    // Write Timeout (Bus Stalled): Treat As A Failed Exchange
+                    return false;
+                }
+                catch (Exception exception)
+                {
+                    ReportPortFault(exception);
+
                     return false;
                 }
 
@@ -1254,15 +1498,25 @@ namespace User.ActiveBeltTensioner
                     try
                     {
                         int b = _serialPort.ReadByte();
-                        if (b < 0) { continue; }
-                        rx[receivedBytes++] = (byte)b;
+                        if (b >= 0)
+                        {
+                            rx[receivedBytes++] = (byte)b;
+                        }
                     }
                     catch (TimeoutException)
                     { }
+                    catch (Exception exception)
+                    {
+                        ReportPortFault(exception);
+
+                        Array.Clear(rx, 0, rx.Length);
+
+                        return false;
+                    }
 
                     long elapsed = System.Diagnostics.Stopwatch.GetTimestamp() - startedAt;
 
-                    if (elapsed > timeoutTicks)
+                    if (receivedBytes < 10 && elapsed > timeoutTicks)
                     {
                         Array.Clear(rx, 0, rx.Length);
 
@@ -1295,8 +1549,7 @@ namespace User.ActiveBeltTensioner
 
             return true;
         }
-        
-        /// <summary>Loads the motor configurations from the persisted plugin settings</summary>
+                /// <summary>Loads the motor configurations from the persisted plugin settings</summary>
         public void LoadMotorConfigurations()
         {
             Logging.Current.Info("SABT: Loading motor configurations...");
@@ -1560,84 +1813,85 @@ namespace User.ActiveBeltTensioner
                 return Devices;
             }
 
-            Logging.Current.Info("SABT: Detecting devices...");
-
-            const string vidPid = "VID_1A86&PID_55D3";
-
-            Regex portPattern = new Regex(@"\((COM\d+)\)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
-
-            List<DeviceInstance> devices = new List<DeviceInstance>();
-
-            using (ManagementObjectSearcher searcher = new ManagementObjectSearcher(
-                "SELECT Name, Caption, PNPDeviceID FROM Win32_PnPEntity"))
+            lock (_detectLock)
             {
-                foreach (ManagementObject mo in searcher.Get())
+                Logging.Current.Info("SABT: Detecting devices...");
+
+                List<DeviceInstance> devices;
+
+                try
                 {
-                    string name = mo["Name"] as string ?? string.Empty;
-                    string caption = mo["Caption"] as string ?? string.Empty;
-                    string identifier = mo["PNPDeviceID"] as string ?? string.Empty;
-
-                    if (string.IsNullOrWhiteSpace(identifier))
-                    {
-                        continue;
-                    }
-
-                    if (!identifier.Contains(vidPid, StringComparison.OrdinalIgnoreCase))
-                    {
-                        continue;
-                    }
-
-                    string display = !string.IsNullOrWhiteSpace(name) ? name : caption;
-                    Match match = portPattern.Match(display);
-
-                    if (!match.Success)
-                    {
-                        continue;
-                    }
-
-                    devices.Add(new DeviceInstance
-                    {
-                        Port = match.Groups[1].Value.ToUpperInvariant(),
-                        Name = display,
-                        Identifier = identifier
-                    });
+                    devices = Hardware.EnumerateDevices(ControllerVidPid) ?? new List<DeviceInstance>();
                 }
-            }
-
-            Devices = devices
-                .Where(device => !string.IsNullOrWhiteSpace(device.Port))
-                .OrderBy(device => device.Port, StringComparer.OrdinalIgnoreCase)
-                .ToArray();
-
-            string selectedPort = Device?.Port;
-
-            if (devices.Count < 1)
-            {
-                Disconnect();
-
-                Device = null;
-
-                if (_plugin.IsEnabled)
+                catch (Exception exception)
                 {
-                    Logging.Current.Warn("SABT: Motor controller disappeared while effects were enabled (disabling effects)");
+                    // WMI Can Fail Transiently (Busy Or Restarting): Keep The Current Selection
+                    Logging.Current.Warn("SABT: Device enumeration failed (" + exception.Message + "); keeping the current selection");
 
-                    _plugin.IsEnabled = false;
+                    return Devices;
                 }
+
+                devices = devices
+                    .Where(device => !string.IsNullOrWhiteSpace(device.Port))
+                    .OrderBy(device => device.Port, StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+
+                if (devices.Count < 1)
+                {
+                    // Tolerate Transient Empty Results (Old Fork Behaviour): Only Drop A Known Controller After Several Consecutive Misses
+                    if (Device != null && ++_consecutiveDeviceMisses < MaximumConsecutiveDeviceMisses)
+                    {
+                        Logging.Current.Warn($"SABT: Motor controller not found ({_consecutiveDeviceMisses}/{MaximumConsecutiveDeviceMisses}); keeping the current selection for now");
+
+                        return Devices;
+                    }
+
+                    _consecutiveDeviceMisses = 0;
+
+                    Logging.Current.Warn("SABT: No motor controller found");
+
+                    Devices = new DeviceInstance[0];
+
+                    Disconnect(false);
+
+                    // Effects Stay As They Are: If They Are On, The Control Loop Sees The Closed Port And Starts Auto-Reconnect
+                    Device = null;
+
+                    return Devices;
+                }
+
+                _consecutiveDeviceMisses = 0;
+
+                string selectedPort = Device?.Port;
+                string selectedIdentifier = Device?.Identifier;
+                string storedIdentifier = _plugin.Settings.DeviceIdentifier;
+
+                Devices = devices.ToArray();
+
+                // Prefer The Same USB Device (By PnP Identifier) Even If It Moved To Another COM Port, Then The Same Port, Then The First Match
+                DeviceInstance chosen =
+                    Devices.FirstOrDefault(device => !string.IsNullOrEmpty(selectedIdentifier) && string.Equals(device.Identifier, selectedIdentifier, StringComparison.OrdinalIgnoreCase))
+                    ?? Devices.FirstOrDefault(device => !string.IsNullOrEmpty(storedIdentifier) && string.Equals(device.Identifier, storedIdentifier, StringComparison.OrdinalIgnoreCase))
+                    ?? Devices.FirstOrDefault(device => string.Equals(device.Port, selectedPort, StringComparison.OrdinalIgnoreCase))
+                    ?? Devices.First();
+
+                if (selectedPort != null && !string.Equals(selectedPort, chosen.Port, StringComparison.OrdinalIgnoreCase))
+                {
+                    Logging.Current.Warn($"SABT: Motor controller moved from {selectedPort} to {chosen.Port}");
+                }
+
+                Device = chosen;
 
                 return Devices;
             }
-
-            string storedIdentifier = _plugin.Settings.DeviceIdentifier;
-
-            Device = Devices.FirstOrDefault(device => string.Equals(device.Port, selectedPort, StringComparison.OrdinalIgnoreCase))
-                ?? Devices.FirstOrDefault(device => !string.IsNullOrEmpty(storedIdentifier) && string.Equals(device.Identifier, storedIdentifier, StringComparison.OrdinalIgnoreCase))
-                ?? Devices.First();
-
-            _plugin.Settings.DeviceIdentifier = _device?.Identifier;
-
-            return Devices;
         }
 
+        /// <summary>The USB VID/PID of the CH343 serial bridge on the Waveshare DDSM driver board</summary>
+        public const string ControllerVidPid = "VID_1A86&PID_55D3";
+
+        private const int MaximumConsecutiveDeviceMisses = 3;
+        private int _consecutiveDeviceMisses = 0;
+        private readonly object _detectLock = new object();
         public sealed class DeviceInstance
         {
             public string Port { get; set; }

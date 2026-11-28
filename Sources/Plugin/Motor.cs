@@ -1,4 +1,4 @@
-
+﻿
 using SimHub;
 using SimHub.Plugins;
 using System;
@@ -309,11 +309,11 @@ namespace User.ActiveBeltTensioner
             Identifier = identifier;
 
             TriggerShake = new RelayCommand(
-                execute: _ => _ = Task.Run(() => Shake())
+                execute: _ => _ = Task.Run(() => _controller.RunExclusive(() => Shake()))
             );
 
             TriggerTension = new RelayCommand(
-                execute: _ => _ = Task.Run(() => Tension())
+                execute: _ => _ = Task.Run(() => _controller.RunExclusive(() => Tension()))
             );
 
             TriggerAssign = new RelayCommand(
@@ -417,6 +417,8 @@ namespace User.ActiveBeltTensioner
             {
                 if (Query(true))
                 {
+                    BeginTorqueRamp();
+
                     IsConnected = true;
                     Status = MotorStatus.Connected;
 
@@ -427,6 +429,8 @@ namespace User.ActiveBeltTensioner
 
                 if (SetMode(_torqueMode))
                 {
+                    BeginTorqueRamp();
+
                     IsConnected = true;
                     Status = MotorStatus.Connected;
 
@@ -476,12 +480,12 @@ namespace User.ActiveBeltTensioner
 
         /// <summary>Sends a status request command to the motor and checks the response (if any) for validity</summary>
         /// <returns>Whether the motor responded as expected</returns>
-        public bool Query(bool isInTorqueMode = true)
+        public bool Query(bool isInTorqueMode = true, int timeout = 300)
         {
             byte[] tx = BuildFrame(Identifier, 0x74);
             byte[] rx = new byte[10];
 
-            if (_controller.WriteFrameReadFrame(tx, rx, 300, true))
+            if (_controller.WriteFrameReadFrame(tx, rx, timeout, true))
             {
                 if (
                     (rx[0] != Identifier) ||                        // Wrong Identifier
@@ -709,20 +713,91 @@ namespace User.ActiveBeltTensioner
 
         /// <summary>Sends a mode change command with the given mode byte motor (<see langword="0x01" />: torque, <see langword="0x02" />: velocity, <see langword="0x03" />: position)</summary>
         /// <returns>Whether the motor responded as expected</returns>
-        public bool SetMode(byte mode)
+        public bool SetMode(byte mode, int timeout = 200)
         {
             byte[] tx = BuildFrame(Identifier, 0xA0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, mode);
             byte[] rx = new byte[10];
 
-            _controller.WriteFrameReadFrame(tx, rx, 200, false);
+            _controller.WriteFrameReadFrame(tx, rx, timeout, false);
 
-            return Query(true);
+            return Query(true, Math.Max(timeout, 20));
+        }
+
+        private long _lastModeRecoveryTicks = 0;
+
+        /// <summary>When this motor was last re-probed after dropping out (managed by the <see cref="MotorController" />)</summary>
+        internal long LastRecoveryTicks { get; set; } = 0;
+
+        /// <summary>Re-probes a motor that dropped out, using short timeouts so the other motors are barely delayed</summary>
+        /// <returns>Whether the motor answered and is in torque mode again</returns>
+        public bool TryQuickRecover()
+        {
+            _controller.FlushSerialBuffer();
+
+            if (!Query(false, 20))
+            {
+                return false;
+            }
+
+            if (!Query(true, 20) && !SetMode(_torqueMode, 20))
+            {
+                return false;
+            }
+
+            _commandFailures = 0;
+            ResetRunawayDetector();
+            BeginTorqueRamp();
+
+            IsConnected = true;
+            Status = MotorStatus.Connected;
+
+            return true;
+        }
+
+        /// <summary>Milliseconds over which torque ramps from zero to the requested value after a (re)connection, so belts never snap tight</summary>
+        public const double TorqueRampMilliseconds = 1000.0;
+
+        private long _torqueRampStartTicks = 0;
+
+        /// <summary>Starts the torque ramp-in (called whenever this motor (re)connects)</summary>
+        public void BeginTorqueRamp()
+        {
+            _torqueRampStartTicks = Stopwatch.GetTimestamp();
+        }
+
+        /// <summary>The current torque ramp factor (0 to 1)</summary>
+        public double TorqueRampFactor
+        {
+            get
+            {
+                if (_torqueRampStartTicks == 0)
+                {
+                    return 1.0;
+                }
+
+                double elapsed = (Stopwatch.GetTimestamp() - _torqueRampStartTicks) * 1000.0 / Stopwatch.Frequency;
+
+                if (elapsed >= TorqueRampMilliseconds)
+                {
+                    _torqueRampStartTicks = 0;
+
+                    return 1.0;
+                }
+
+                return Math.Max(0.0, elapsed / TorqueRampMilliseconds);
+            }
         }
 
         /// <summary>Sends the given torque value (as a fraction of maximum torque) to the motor</summary>
         /// <returns>Whether the motor responded as expected</returns>
         public bool SetTorque(double torque)
         {
+            if (double.IsNaN(torque) || double.IsInfinity(torque))
+            {
+                torque = 0.0;
+            }
+
+            torque *= TorqueRampFactor;
             torque *= Direction.Multiplier;
 
             Torque = torque;
@@ -750,20 +825,51 @@ namespace User.ActiveBeltTensioner
 
                 if (_commandFailures > 5)
                 {
-                    Logging.Current.Warn("SABT: #" + this.Identifier + " motor communication timeout (" + _commandFailures + "/" + _maximumConsecutiveFaults + " allowed)");
+                    _controller.LogRateLimited("SABT: #" + this.Identifier + " motor communication timeout (" + _commandFailures + "/" + _maximumConsecutiveFaults + " allowed)");
+                }
+
+                if (_commandFailures % 10 == 0)
+                {
+                    // Resynchronise: Drop Any Partial Frame Left In The Receive Buffer
+                    _controller.FlushSerialBuffer();
                 }
 
                 if (_commandFailures >= _maximumConsecutiveFaults)
                 {
+                    // Per-Motor Recovery: Take Only This Motor Out; It Is Re-Probed Every 2 s And Ramps Back In (The Others Keep Running)
+                    Logging.Current.Warn($"SABT: #{Identifier} motor stopped responding ({_commandFailures} consecutive failures); retrying it in the background");
+
                     _commandFailures = 0;
 
-                    _controller.HandleConnectionLoss(this);
+                    IsConnected = false;
+                    Status = MotorStatus.Unavailable;
+                    Torque = null;
                 }
 
                 return true;
             }
 
             _commandFailures = 0;
+
+            // The Motor Reports Its Mode In Every Reply: Re-Assert Torque Mode If It Was Reset (e.g. A Power Brown-Out)
+            if (rx[1] != _torqueMode)
+            {
+                long now = Stopwatch.GetTimestamp();
+
+                if (now - _lastModeRecoveryTicks >= Stopwatch.Frequency)
+                {
+                    _lastModeRecoveryTicks = now;
+
+                    Logging.Current.Warn($"SABT: #{Identifier} motor replied in mode 0x{rx[1]:X2} instead of torque mode; re-asserting torque mode");
+
+                    if (SetMode(_torqueMode, 20))
+                    {
+                        BeginTorqueRamp();
+                    }
+                }
+
+                return true;
+            }
 
             CheckForRunaway(rx);
 

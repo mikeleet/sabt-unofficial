@@ -704,9 +704,10 @@ A connection could not be made to the motor controller. The host refused access 
     <value>Auto-Reconnect Attempts</value>
   </data>
   <data name="SABT_Text_AutoReconnect" xml:space="preserve">
-    <value>• When a motor stops responding, effects are always disabled first
-• With **Auto-Reconnect** enabled, the plugin then re-opens the serial port, checks every motor and re-enables effects (without the activation warning) if they respond
-• If every attempt fails, effects stay disabled and you are notified</value>
+    <value>• When the controller or a motor stops responding (USB drop, COM port change, power loss), effects are disabled first
+• With **Auto-Reconnect** enabled, the plugin re-discovers the controller by its USB ID (even on a new COM port), re-opens it, checks every motor and re-enables effects without the activation warning; tension ramps in over one second
+• The wait starts at the **delay** and doubles after each failed attempt, up to 30 s; **attempts** 0 keeps trying until it succeeds, any other number gives up after that many
+• A single motor that stops answering is taken out on its own and re-probed every 2 s while the others keep running</value>
   </data>
   <data name="SABT_Message_AutoReconnectFailed" xml:space="preserve">
     <value>#Auto-Reconnect Failed
@@ -817,5 +818,29 @@ Replace them with the imported values? (**No** keeps your existing profiles and 
   <data name="SABT_Message_ProfileImportDone" xml:space="preserve">
     <value>#Profiles Imported
 **{0}** added, **{1}** replaced, **{2}** skipped.</value>
+  </data>
+  <data name="SABT_Label_StartAutomatically" xml:space="preserve">
+    <value>Enable When SimHub Starts</value>
+  </data>
+  <data name="SABT_Label_SuppressActivationWarning" xml:space="preserve">
+    <value>Skip Activation Warning</value>
+  </data>
+  <data name="SABT_Status_Reconnecting" xml:space="preserve">
+    <value>Reconnecting to the motors... attempt</value>
+  </data>
+  <data name="SABT_Label_AdaptiveNormalization" xml:space="preserve">
+    <value>Adaptive Normalization</value>
+  </data>
+  <data name="SABT_Label_AdaptiveHalfLife" xml:space="preserve">
+    <value>Peak Half-Life</value>
+  </data>
+  <data name="SABT_Label_AdaptiveFloor" xml:space="preserve">
+    <value>Minimum Peak</value>
+  </data>
+  <data name="SABT_Text_AdaptiveNormalization" xml:space="preserve">
+    <value>• Scales each axis by its **recent peak** instead of the fixed limits below, so slow cars still feel strong and fast cars are not clipped
+• **Peak Half-Life**: how quickly a remembered peak fades (shorter adapts faster, longer is steadier)
+• **Minimum Peak**: the smallest acceleration treated as full scale, so road noise is never amplified to full tension
+• While enabled, the limits below are only the starting values after a game, vehicle or profile change</value>
   </data>
 </root>

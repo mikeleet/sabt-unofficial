@@ -732,8 +732,8 @@ namespace User.ActiveBeltTensioner
             }
         }
 
-        private double _autoReconnectDelay = 3.0;
-        /// <summary>Seconds to wait before each auto-reconnect attempt</summary>
+        private double _autoReconnectDelay = 1.0;
+        /// <summary>Seconds to wait before the first auto-reconnect attempt (doubled after each failed attempt, up to 30 s)</summary>
         public double AutoReconnectDelay
         {
             get { return _autoReconnectDelay; }
@@ -749,19 +749,98 @@ namespace User.ActiveBeltTensioner
             }
         }
 
-        private double _autoReconnectAttempts = 3.0;
-        /// <summary>Number of auto-reconnect attempts before giving up</summary>
+        private double _autoReconnectAttempts = 0.0;
+        /// <summary>Number of auto-reconnect attempts before giving up (0 = keep trying; the wait doubles per attempt up to 30 s)</summary>
         public double AutoReconnectAttempts
         {
             get { return _autoReconnectAttempts; }
             set
             {
-                double clampedValue = Math.Round(Math.Max(1.0, Math.Min(10.0, value)));
+                double clampedValue = Math.Round(Math.Max(0.0, Math.Min(20.0, value)));
 
                 if (Math.Abs(_autoReconnectAttempts - clampedValue) > double.Epsilon)
                 {
                     _autoReconnectAttempts = clampedValue;
                     InvokePropertyChange(nameof(AutoReconnectAttempts));
+                }
+            }
+        }
+
+        private bool _startAutomatically = false;
+        /// <summary>Enable effects automatically when SimHub starts, once the controller and a mapped motor respond (old fork behaviour)</summary>
+        public bool StartAutomatically
+        {
+            get { return _startAutomatically; }
+            set
+            {
+                if (_startAutomatically != value)
+                {
+                    _startAutomatically = value;
+                    InvokePropertyChange(nameof(StartAutomatically));
+                }
+            }
+        }
+
+        private bool _suppressActivationWarning = false;
+        /// <summary>Skip the 'belts will tension' confirmation when effects are enabled (old fork behaviour)</summary>
+        public bool SuppressActivationWarning
+        {
+            get { return _suppressActivationWarning; }
+            set
+            {
+                if (_suppressActivationWarning != value)
+                {
+                    _suppressActivationWarning = value;
+                    InvokePropertyChange(nameof(SuppressActivationWarning));
+                }
+            }
+        }
+
+        private bool _isAdaptiveNormalizationEnabled = false;
+        /// <summary>Scale each axis by its recent peak instead of the fixed limits (old fork 'Auto-Calibrate v2'): strong for slow cars, not clipped for fast ones</summary>
+        public bool IsAdaptiveNormalizationEnabled
+        {
+            get { return _isAdaptiveNormalizationEnabled; }
+            set
+            {
+                if (_isAdaptiveNormalizationEnabled != value)
+                {
+                    _isAdaptiveNormalizationEnabled = value;
+                    InvokePropertyChange(nameof(IsAdaptiveNormalizationEnabled));
+                }
+            }
+        }
+
+        private double _adaptiveHalfLife = 2.5;
+        /// <summary>Seconds for a remembered peak to decay to half</summary>
+        public double AdaptiveHalfLife
+        {
+            get { return _adaptiveHalfLife; }
+            set
+            {
+                double clampedValue = Math.Max(0.5, Math.Min(30.0, value));
+
+                if (Math.Abs(_adaptiveHalfLife - clampedValue) > double.Epsilon)
+                {
+                    _adaptiveHalfLife = clampedValue;
+                    InvokePropertyChange(nameof(AdaptiveHalfLife));
+                }
+            }
+        }
+
+        private double _adaptiveFloor = 2.0;
+        /// <summary>The smallest peak (m/s²) an axis is scaled by, so sensor noise is never amplified to full tension</summary>
+        public double AdaptiveFloor
+        {
+            get { return _adaptiveFloor; }
+            set
+            {
+                double clampedValue = Math.Max(0.5, Math.Min(20.0, value));
+
+                if (Math.Abs(_adaptiveFloor - clampedValue) > double.Epsilon)
+                {
+                    _adaptiveFloor = clampedValue;
+                    InvokePropertyChange(nameof(AdaptiveFloor));
                 }
             }
         }

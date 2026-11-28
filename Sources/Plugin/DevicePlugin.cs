@@ -10,6 +10,7 @@ using System;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
+using System.Linq;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
@@ -52,6 +53,9 @@ namespace User.ActiveBeltTensioner
         private readonly object _motorControllerLock = new object();
         private readonly object _telemetryLock = new object();
         private readonly object _persistLock = new object();
+        private int _consecutiveLoopErrors = 0;
+        private const int _maximumConsecutiveLoopErrors = 200;
+        private volatile bool _isEnding = false;
         private TelemetrySnapshot _latestTelemetry;
 
         private PhysicsForceCalculator _physicsCalculator;
@@ -157,12 +161,33 @@ namespace User.ActiveBeltTensioner
                     _currentGame = newValue;
                     OnPropertyChanged(nameof(CurrentGame));
 
-                    if (Settings != null && Settings.IsAutomaticallySwitching)
-                    {
-                        Settings.ChangeActiveProfile();
-                    }
+                    RequestProfileChange();
                 }
             }
+        }
+
+        /// <summary>Switches to the profile matching the current game/vehicle on the UI thread</summary>
+        /// <remarks>Called from SimHub's data thread on game/vehicle changes; the profile collection is bound to the UI, so changing it from another thread would throw. Errors are logged, never propagated</remarks>
+        private void RequestProfileChange()
+        {
+            if (Settings == null || !Settings.IsAutomaticallySwitching)
+            {
+                return;
+            }
+
+            DoOnMainThread(devicePlugin =>
+            {
+                try
+                {
+                    devicePlugin.Settings?.ChangeActiveProfile();
+
+                    devicePlugin._physicsCalculator?.ResetAdaptiveNormalization();
+                }
+                catch (Exception exception)
+                {
+                    Logging.Current.Error("SABT: Profile switch failed (" + exception.Message + ")\nStack: " + exception.StackTrace);
+                }
+            });
         }
 
         private string _currentVehicle = string.Empty;
@@ -178,10 +203,7 @@ namespace User.ActiveBeltTensioner
                     OnPropertyChanged(nameof(CurrentVehicle));
                     OnPropertyChanged(nameof(HasCurrentVehicle));
 
-                    if (Settings != null && Settings.IsAutomaticallySwitching)
-                    {
-                        Settings.ChangeActiveProfile();
-                    }
+                    RequestProfileChange();
                 }
             }
         }
@@ -485,6 +507,11 @@ namespace User.ActiveBeltTensioner
             {
                 devicePlugin.MotorController.DetectDevices();
                 devicePlugin.MotorController.DetectMotors();
+
+                if (devicePlugin.Settings.StartAutomatically)
+                {
+                    devicePlugin.EnableWhenControllerIsReady();
+                }
             });
 
             // Initialise Physics Calculator
@@ -652,17 +679,94 @@ namespace User.ActiveBeltTensioner
         /// <summary>Called by SimHub when new telemetry data is available</summary>
         public void DataUpdate(PluginManager pluginManager, ref GameData data)
         {
-            TelemetrySnapshot telemetrySnapshot = TelemetrySnapshot.Create(data);
-
-            lock (_telemetryLock)
+            // Nothing May Escape Into SimHub's Data Loop
+            try
             {
-                _latestTelemetry = telemetrySnapshot;
+                TelemetrySnapshot telemetrySnapshot = TelemetrySnapshot.Create(data);
+
+                lock (_telemetryLock)
+                {
+                    _latestTelemetry = telemetrySnapshot;
+                    _latestTelemetryTicks = Stopwatch.GetTimestamp();
+                }
+
+                CurrentGame = data?.GameName ?? String.Empty;
+                CurrentVehicle = data?.NewData?.CarClass ?? data?.NewData?.CarModel ?? String.Empty;
+            }
+            catch (Exception exception)
+            {
+                MotorController?.LogRateLimited("SABT: Telemetry update failed (" + exception.Message + ")");
+            }
+            finally
+            {
+                _hasTelemetryArrived.Set();
+            }
+        }
+
+        private long _latestTelemetryTicks = 0;
+
+        /// <summary>Telemetry older than this is treated as 'not driving' (idle tension), e.g. when SimHub stops sending data</summary>
+        public const double TelemetryTimeoutMilliseconds = 500.0;
+
+        /// <summary>Telemetry that stays bit-identical this long while the car is moving is treated as frozen (game hung)</summary>
+        public const double TelemetryFrozenMilliseconds = 3000.0;
+
+        private TelemetrySnapshot _previousWatchdogSnapshot;
+        private long _unchangedSinceTicks = 0;
+        private bool _isTelemetryStale = false;
+
+        /// <summary>Releases the belts to idle tension when telemetry stops arriving or freezes while 'driving' (watchdog)</summary>
+        internal TelemetrySnapshot ApplyTelemetryWatchdog(TelemetrySnapshot snapshot, long snapshotTicks, long nowTicks)
+        {
+            bool isStale = false;
+
+            if (snapshot.IsActive)
+            {
+                double ageMilliseconds = snapshotTicks == 0 ? double.MaxValue : (nowTicks - snapshotTicks) * 1000.0 / Stopwatch.Frequency;
+
+                bool isUnchanged =
+                    snapshot.Surge == _previousWatchdogSnapshot.Surge &&
+                    snapshot.Sway == _previousWatchdogSnapshot.Sway &&
+                    snapshot.Heave == _previousWatchdogSnapshot.Heave &&
+                    snapshot.Speed == _previousWatchdogSnapshot.Speed &&
+                    snapshot.Speed > 5.0;
+
+                if (!isUnchanged || _unchangedSinceTicks == 0)
+                {
+                    _unchangedSinceTicks = nowTicks;
+                }
+
+                double unchangedMilliseconds = (nowTicks - _unchangedSinceTicks) * 1000.0 / Stopwatch.Frequency;
+
+                isStale = ageMilliseconds > TelemetryTimeoutMilliseconds || unchangedMilliseconds > TelemetryFrozenMilliseconds;
+            }
+            else
+            {
+                _unchangedSinceTicks = 0;
             }
 
-            CurrentGame = data.GameName ?? String.Empty;
-            CurrentVehicle = data.NewData?.CarClass ?? data.NewData?.CarModel ?? String.Empty;
+            _previousWatchdogSnapshot = snapshot;
 
-            _hasTelemetryArrived.Set();
+            if (isStale != _isTelemetryStale)
+            {
+                _isTelemetryStale = isStale;
+
+                if (isStale)
+                {
+                    Logging.Current.Warn("SABT: Telemetry stopped or froze while driving; releasing belts to idle tension");
+                }
+                else
+                {
+                    Logging.Current.Info("SABT: Telemetry resumed");
+                }
+            }
+
+            if (isStale)
+            {
+                snapshot.IsActive = false;
+            }
+
+            return snapshot;
         }
 
         /// <summary>Called by SimHub when the plugin is unloaded, allowing the graceful release of connections and resources</summary>
@@ -674,6 +778,10 @@ namespace User.ActiveBeltTensioner
             {
                 IsEnabled = false;
             }
+
+            _isEnding = true;
+
+            MotorController.Shutdown();
 
             MotorController.SaveMotorConfigurations();
 
@@ -725,13 +833,18 @@ namespace User.ActiveBeltTensioner
                 _hasTelemetryArrived.WaitOne(_controlLoopInterval); // Time-out Aggressively (For >60Hz Effects)
 
                 TelemetrySnapshot telemetrySnapshot;
+                long telemetryTicks;
                 lock (_telemetryLock)
                 {
                     telemetrySnapshot = _latestTelemetry;
+                    telemetryTicks = _latestTelemetryTicks;
                 }
 
                 try
                 {
+                    // Watchdog: Stalled Or Frozen Telemetry Releases The Belts To Idle Tension
+                    telemetrySnapshot = ApplyTelemetryWatchdog(telemetrySnapshot, telemetryTicks, Stopwatch.GetTimestamp());
+
                     // Send Telemetry To Physics Calculator
                     long millisecondsSinceLastCalculation = _controlLoopStopwatch.ElapsedMilliseconds - latestPhysicsCalculationTime;
 
@@ -830,7 +943,7 @@ namespace User.ActiveBeltTensioner
                             continue;
                         }
 
-                        if (!_hasBypassedActivationWarning)
+                        if (!_hasBypassedActivationWarning && !Settings.SuppressActivationWarning)
                         {
                             bool shouldProceed = false;
 
@@ -888,10 +1001,36 @@ namespace User.ActiveBeltTensioner
                             rightWaistTarget
                         );
                     }
+                    else if (!motorController.HasDevice && !motorController.IsBusy)
+                    {
+                        // Controller Vanished While Enabled: Let The Motor Controller Start Its Connection-Loss Handling
+                        motorController.SetTorques(0, 0, 0, 0);
+                    }
+
+                    _consecutiveLoopErrors = 0;
                 }
                 catch (Exception exception)
                 {
-                    Logging.Current.Error("SABT: " + exception.Message + "\nStack: " + exception.StackTrace);
+                    // Never Let One Bad Iteration Kill The Loop: Log (Rate-Limited), Back Off Briefly, Continue
+                    _consecutiveLoopErrors++;
+
+                    if (_consecutiveLoopErrors == 1)
+                    {
+                        Logging.Current.Error("SABT: Control loop error (" + exception.Message + ")\nStack: " + exception.StackTrace);
+                    }
+                    else
+                    {
+                        MotorController?.LogRateLimited("SABT: Control loop error repeated (" + exception.GetType().Name + ": " + exception.Message + ")");
+                    }
+
+                    if (_consecutiveLoopErrors == _maximumConsecutiveLoopErrors && IsEnabled)
+                    {
+                        Logging.Current.Error($"SABT: {_maximumConsecutiveLoopErrors} consecutive control loop errors; stopping motors and disabling effects");
+
+                        try { MotorController?.Stop(true); } catch { }
+                    }
+
+                    Thread.Sleep(Math.Min(_consecutiveLoopErrors, 50));
                 }
             }
         }
@@ -911,6 +1050,51 @@ namespace User.ActiveBeltTensioner
 
                 throw;
             }
+        }
+
+        /// <summary>Enables effects (without the activation warning) once the controller and at least one mapped motor respond; retries for up to two minutes</summary>
+        /// <remarks>Used for 'Enable Effects When SimHub Starts' (old fork behaviour): at boot USB may still be enumerating, so a single attempt is not enough</remarks>
+        private void EnableWhenControllerIsReady()
+        {
+            const int attempts = 60;
+
+            for (int attempt = 1; attempt <= attempts && !_isEnding; attempt++)
+            {
+                if (IsEnabled)
+                {
+                    return;
+                }
+
+                try
+                {
+                    if (!MotorController.HasDevice)
+                    {
+                        MotorController.DetectDevices(true);
+                    }
+
+                    if (MotorController.HasDevice && MotorController.Connect())
+                    {
+                        MotorController.Check();
+
+                        if (MotorController.Motors.Any(m => m.IsConnected && m.Mapping.Key != Motor.MotorMapping.Unused.Key))
+                        {
+                            Logging.Current.Info($"SABT: Enabling effects automatically at start-up (attempt {attempt})");
+
+                            EnableWithoutWarning();
+
+                            return;
+                        }
+                    }
+                }
+                catch (Exception exception)
+                {
+                    Logging.Current.Warn("SABT: Automatic start-up enable attempt failed (" + exception.Message + ")");
+                }
+
+                Thread.Sleep(2000);
+            }
+
+            Logging.Current.Warn("SABT: Could not enable effects automatically at start-up (no responding mapped motor)");
         }
 
         /// <summary>Enables effects while skipping the activation warning (used after a successful automatic reconnection)</summary>

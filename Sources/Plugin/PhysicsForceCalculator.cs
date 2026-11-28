@@ -1,4 +1,4 @@
-using SimHub;
+﻿using SimHub;
 using System;
 using User.ActiveBeltTensioner.Effects;
 
@@ -53,6 +53,24 @@ namespace User.ActiveBeltTensioner
 
         private readonly EffectPipeline _effectPipeline;
 
+        private readonly AdaptivePeak _surgePositivePeak = new AdaptivePeak();
+        private readonly AdaptivePeak _surgeNegativePeak = new AdaptivePeak();
+        private readonly AdaptivePeak _swayPositivePeak = new AdaptivePeak();
+        private readonly AdaptivePeak _swayNegativePeak = new AdaptivePeak();
+        private readonly AdaptivePeak _heavePositivePeak = new AdaptivePeak();
+        private readonly AdaptivePeak _heaveNegativePeak = new AdaptivePeak();
+
+        /// <summary>Forgets the adaptive peaks (on game, vehicle or profile changes, so one car's peaks do not carry over)</summary>
+        public void ResetAdaptiveNormalization()
+        {
+            _surgePositivePeak.Reset();
+            _surgeNegativePeak.Reset();
+            _swayPositivePeak.Reset();
+            _swayNegativePeak.Reset();
+            _heavePositivePeak.Reset();
+            _heaveNegativePeak.Reset();
+        }
+
         public PhysicsForceCalculator(DeviceSettings settings)
         {
             _effectPipeline = new EffectPipeline(this);
@@ -96,11 +114,29 @@ namespace User.ActiveBeltTensioner
                     telemetrySnapshot.Heave
                 );
 
+                // Determine Normalization Limits (Static, Or Adaptive Peaks)
+                double minimumSurge = _settings.MinimumSurge, maximumSurge = _settings.MaximumSurge;
+                double minimumSway = _settings.MinimumSway, maximumSway = _settings.MaximumSway;
+                double minimumHeave = _settings.MinimumHeave, maximumHeave = _settings.MaximumHeave;
+
+                if (_settings.IsAdaptiveNormalizationEnabled)
+                {
+                    double halfLife = _settings.AdaptiveHalfLife;
+                    double floor = _settings.AdaptiveFloor;
+
+                    maximumSurge = _surgePositivePeak.Update(vehicleAcceleration.X, millisecondsSinceLastUpdate, halfLife, floor, maximumSurge);
+                    minimumSurge = -_surgeNegativePeak.Update(-vehicleAcceleration.X, millisecondsSinceLastUpdate, halfLife, floor, minimumSurge);
+                    maximumSway = _swayPositivePeak.Update(vehicleAcceleration.Y, millisecondsSinceLastUpdate, halfLife, floor, maximumSway);
+                    minimumSway = -_swayNegativePeak.Update(-vehicleAcceleration.Y, millisecondsSinceLastUpdate, halfLife, floor, minimumSway);
+                    maximumHeave = _heavePositivePeak.Update(vehicleAcceleration.Z, millisecondsSinceLastUpdate, halfLife, floor, maximumHeave);
+                    minimumHeave = -_heaveNegativePeak.Update(-vehicleAcceleration.Z, millisecondsSinceLastUpdate, halfLife, floor, minimumHeave);
+                }
+
                 // Normalize Vehicle Acceleration (Before Adapting To Seat Frame Of Reference)
                 AccelerationVector normalizedAcceleration = new AccelerationVector(
-                    NormalizeAcceleration(vehicleAcceleration.X, _settings.MinimumSurge, _settings.MaximumSurge, _settings.SurgeInverted),
-                    NormalizeAcceleration(vehicleAcceleration.Y, _settings.MinimumSway, _settings.MaximumSway, _settings.SwayInverted),
-                    NormalizeAcceleration(vehicleAcceleration.Z, _settings.MinimumHeave, _settings.MaximumHeave, _settings.HeaveInverted)
+                    NormalizeAcceleration(vehicleAcceleration.X, minimumSurge, maximumSurge, _settings.SurgeInverted),
+                    NormalizeAcceleration(vehicleAcceleration.Y, minimumSway, maximumSway, _settings.SwayInverted),
+                    NormalizeAcceleration(vehicleAcceleration.Z, minimumHeave, maximumHeave, _settings.HeaveInverted)
                 );
 
                 // Apply Per-Axis Strength Gains
@@ -143,6 +179,12 @@ namespace User.ActiveBeltTensioner
                 leftWaistTarget = _settings.IdleTension / 100.0;
                 rightWaistTarget = _settings.IdleTension / 100.0;
             }
+
+            // Never Pass NaN/Infinity To The Motors (Broken Telemetry)
+            leftShoulderTarget = SanitizeTarget(leftShoulderTarget);
+            rightShoulderTarget = SanitizeTarget(rightShoulderTarget);
+            leftWaistTarget = SanitizeTarget(leftWaistTarget);
+            rightWaistTarget = SanitizeTarget(rightWaistTarget);
 
             // Apply Strength Biases
             leftShoulderTarget *= (_settings.LeftShoulderStrength / 100.0);
@@ -265,6 +307,11 @@ namespace User.ActiveBeltTensioner
                     (minimum < 0) ? Clamp(value / Math.Abs(minimum), -1.0, 0.0) : 0.0
                 );
             }
+        }
+
+        private double SanitizeTarget(double target)
+        {
+            return (double.IsNaN(target) || double.IsInfinity(target)) ? (_settings.IdleTension / 100.0) : Clamp(target, 0.0, 1.0);
         }
 
         /// <summary>Clamps the given value to the given minimum and maximum values</summary>

@@ -149,6 +149,25 @@
                                     <TextBlock TextWrapping="WrapWithOverflow" Margin="0,0,0,0">
                                         <Label Content="{SLoc SABT_Label_EnableEffects}" Margin="-5,0,0,0" FontWeight="Bold" />
                                         <styles:SHToggleCheckbox IsChecked="{Binding Plugin.IsEnabled, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding MotorController.Device}" />
+                                        <Label Content="{SLoc SABT_Label_StartAutomatically}" Margin="10,0,0,0" />
+                                        <styles:SHToggleCheckbox IsChecked="{Binding Settings.StartAutomatically, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                        <Label Content="{SLoc SABT_Label_SuppressActivationWarning}" Margin="10,0,0,0" />
+                                        <styles:SHToggleCheckbox IsChecked="{Binding Settings.SuppressActivationWarning, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                    </TextBlock>
+
+                                    <TextBlock Foreground="#ffd03a" TextWrapping="WrapWithOverflow" Margin="0,5,0,0">
+                                        <Run Text="{SLoc SABT_Status_Reconnecting}" />
+                                        <Run Text="{Binding MotorController.ReconnectAttempt, Mode=OneWay}" />
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding MotorController.IsReconnecting}" Value="True">
+                                                        <Setter Property="Visibility" Value="Visible" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
                                     </TextBlock>
 
                                 </StackPanel>
@@ -576,8 +595,8 @@
                                                     <Label Content="{SLoc SABT_Label_AutoReconnect}" Margin="-5,-4,0,0" FontWeight="Bold" />
                                                     <styles:SHToggleCheckbox IsChecked="{Binding Settings.IsAutoReconnectEnabled, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
                                                 </TextBlock>
-                                                <local:SettingSlider Title="{SLoc SABT_Label_AutoReconnectDelay}" Unit="s" Minimum="0.5" Maximum="30.0" Step="0.5" Value="{Binding Settings.AutoReconnectDelay, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding Settings.IsAutoReconnectEnabled}" />
-                                                <local:SettingSlider Title="{SLoc SABT_Label_AutoReconnectAttempts}" Unit="" Minimum="1" Maximum="10" Step="1" Value="{Binding Settings.AutoReconnectAttempts, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding Settings.IsAutoReconnectEnabled}" />
+                                                <local:SettingSlider Title="{SLoc SABT_Label_AutoReconnectDelay}" Unit="s" Minimum="0.5" Maximum="10.0" Step="0.5" Value="{Binding Settings.AutoReconnectDelay, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding Settings.IsAutoReconnectEnabled}" />
+                                                <local:SettingSlider Title="{SLoc SABT_Label_AutoReconnectAttempts}" Unit="" Minimum="0" Maximum="20" Step="1" Value="{Binding Settings.AutoReconnectAttempts, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding Settings.IsAutoReconnectEnabled}" />
                                                 <TextBlock LineHeight="20" TextWrapping="WrapWithOverflow" Margin="5,0,0,5">
                                                     <local:MarkdownFormattedText Key="SABT_Text_AutoReconnect" />
                                                 </TextBlock>
@@ -843,6 +862,20 @@
                                                 </StackPanel>
                                             </StackPanel>
 
+                                        </StackPanel>
+                                    </ContentControl>
+
+                                    <ContentControl Style="{StaticResource SettingStyle}">
+                                        <StackPanel>
+                                            <TextBlock TextWrapping="WrapWithOverflow" Margin="0,0,0,0">
+                                                <Label Content="{SLoc SABT_Label_AdaptiveNormalization}" Margin="-5,-4,0,0" FontWeight="Bold" />
+                                                <styles:SHToggleCheckbox IsChecked="{Binding Settings.IsAdaptiveNormalizationEnabled, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                            </TextBlock>
+                                            <local:SettingSlider Title="{SLoc SABT_Label_AdaptiveHalfLife}" Unit="s" Minimum="0.5" Maximum="30.0" Step="0.5" Value="{Binding Settings.AdaptiveHalfLife, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding Settings.IsAdaptiveNormalizationEnabled}" />
+                                            <local:SettingSlider Title="{SLoc SABT_Label_AdaptiveFloor}" Unit="m/s²" Minimum="0.5" Maximum="20.0" Step="0.5" Value="{Binding Settings.AdaptiveFloor, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding Settings.IsAdaptiveNormalizationEnabled}" />
+                                            <TextBlock LineHeight="20" TextWrapping="WrapWithOverflow" Margin="5,0,0,5">
+                                                <local:MarkdownFormattedText Key="SABT_Text_AdaptiveNormalization" />
+                                            </TextBlock>
                                         </StackPanel>
                                     </ContentControl>
 
