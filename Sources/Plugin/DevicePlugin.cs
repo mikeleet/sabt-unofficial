@@ -775,6 +775,16 @@ namespace User.ActiveBeltTensioner
             }
         }
 
+        /// <summary>Enables effects while skipping the activation warning (used after a successful automatic reconnection)</summary>
+        internal void EnableWithoutWarning()
+        {
+            DoOnMainThread(devicePlugin =>
+            {
+                devicePlugin._hasBypassedActivationWarning = true;
+                devicePlugin.IsEnabled = true;
+            });
+        }
+
         /// <summary>An action wrapper for executing logic on the main thread (where triggering logic may not be)</summary>
         private void DoOnMainThread(Action<DevicePlugin> actionToPerform)
         {

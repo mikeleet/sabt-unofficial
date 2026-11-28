@@ -686,6 +686,55 @@ namespace User.ActiveBeltTensioner
             }
         }
 
+        private bool _isAutoReconnectEnabled = true;
+        /// <summary>Whether the plugin should try to re-establish motor communication (and re-enable effects) after a connection loss</summary>
+        public bool IsAutoReconnectEnabled
+        {
+            get { return _isAutoReconnectEnabled; }
+            set
+            {
+                if (_isAutoReconnectEnabled != value)
+                {
+                    _isAutoReconnectEnabled = value;
+                    InvokePropertyChange(nameof(IsAutoReconnectEnabled));
+                }
+            }
+        }
+
+        private double _autoReconnectDelay = 3.0;
+        /// <summary>Seconds to wait before each auto-reconnect attempt</summary>
+        public double AutoReconnectDelay
+        {
+            get { return _autoReconnectDelay; }
+            set
+            {
+                double clampedValue = Math.Max(0.5, Math.Min(30.0, value));
+
+                if (Math.Abs(_autoReconnectDelay - clampedValue) > double.Epsilon)
+                {
+                    _autoReconnectDelay = clampedValue;
+                    InvokePropertyChange(nameof(AutoReconnectDelay));
+                }
+            }
+        }
+
+        private double _autoReconnectAttempts = 3.0;
+        /// <summary>Number of auto-reconnect attempts before giving up</summary>
+        public double AutoReconnectAttempts
+        {
+            get { return _autoReconnectAttempts; }
+            set
+            {
+                double clampedValue = Math.Round(Math.Max(1.0, Math.Min(10.0, value)));
+
+                if (Math.Abs(_autoReconnectAttempts - clampedValue) > double.Epsilon)
+                {
+                    _autoReconnectAttempts = clampedValue;
+                    InvokePropertyChange(nameof(AutoReconnectAttempts));
+                }
+            }
+        }
+
         public string ActiveProfileKey
         {
             get

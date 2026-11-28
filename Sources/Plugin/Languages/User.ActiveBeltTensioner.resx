@@ -694,4 +694,28 @@ If your motor controller is still not detected, you may also try:
 A connection could not be made to the motor controller. The host refused access to the serial port with the following message:
 </value>
   </data>
+  <data name="SABT_Label_AutoReconnect" xml:space="preserve">
+    <value>Auto-Reconnect</value>
+  </data>
+  <data name="SABT_Label_AutoReconnectDelay" xml:space="preserve">
+    <value>Auto-Reconnect Delay</value>
+  </data>
+  <data name="SABT_Label_AutoReconnectAttempts" xml:space="preserve">
+    <value>Auto-Reconnect Attempts</value>
+  </data>
+  <data name="SABT_Text_AutoReconnect" xml:space="preserve">
+    <value>• When a motor stops responding, effects are always disabled first
+• With **Auto-Reconnect** enabled, the plugin then re-opens the serial port, checks every motor and re-enables effects (without the activation warning) if they respond
+• If every attempt fails, effects stay disabled and you are notified</value>
+  </data>
+  <data name="SABT_Message_AutoReconnectFailed" xml:space="preserve">
+    <value>#Auto-Reconnect Failed
+The plugin could not restore communication with the motors after the configured number of attempts, so effects remain disabled.
+
+[[Check the power supply and the USB/data cables of the motor controller.]]
+
+If you are not using a **back-driving protection unit**, pulling on the belts can also cause this.
+
+Use **Run Connection Diagnostics** (Configuration tab) for details.</value>
+  </data>
 </root>

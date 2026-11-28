@@ -584,6 +584,121 @@ namespace User.ActiveBeltTensioner
             }
         }
 
+        private int _isReconnecting = 0;
+
+        /// <summary>Whether an automatic reconnection sequence is currently running</summary>
+        public bool IsReconnecting
+        {
+            get { return Volatile.Read(ref _isReconnecting) == 1; }
+        }
+
+        /// <summary>Handles a motor that exceeded its consecutive communication failure limit</summary>
+        /// <remarks>Effects are always disabled; when auto-reconnect is enabled a background sequence then tries to restore communication and re-enable effects without the activation warning</remarks>
+        internal void HandleConnectionLoss(Motor motor)
+        {
+            Logging.Current.Warn($"SABT: #{motor.Identifier} motor exceeded the communication failure limit (disabling effects)");
+
+            Stop(true);
+
+            if (!_plugin.Settings.IsAutoReconnectEnabled)
+            {
+                ForegroundPrompt.ShowDialog(
+                    SLoc.GetValue("SABT_Message_MotorConnectionLoss"),
+                    "Prompt.Pulley.png",
+                    false
+                );
+
+                return;
+            }
+
+            if (Interlocked.CompareExchange(ref _isReconnecting, 1, 0) != 0)
+            {
+                Logging.Current.Info("SABT: Auto-reconnect already in progress");
+
+                return;
+            }
+
+            InvokePropertyChange(nameof(IsReconnecting));
+
+            System.Threading.Tasks.Task.Run(() =>
+            {
+                bool didReconnect = false;
+                int attempts = (int)_plugin.Settings.AutoReconnectAttempts;
+                int delay = (int)(_plugin.Settings.AutoReconnectDelay * 1000.0);
+
+                try
+                {
+                    for (int attempt = 1; attempt <= attempts; attempt++)
+                    {
+                        Thread.Sleep(delay);
+
+                        if (_plugin.IsEnabled)
+                        {
+                            Logging.Current.Info("SABT: Effects were re-enabled manually; cancelling auto-reconnect");
+
+                            return;
+                        }
+
+                        Logging.Current.Info($"SABT: Auto-reconnect attempt {attempt}/{attempts}...");
+
+                        if (TryReconnect())
+                        {
+                            didReconnect = true;
+
+                            break;
+                        }
+
+                        Logging.Current.Warn($"SABT: Auto-reconnect attempt {attempt}/{attempts} failed");
+                    }
+
+                    if (didReconnect)
+                    {
+                        Logging.Current.Info("SABT: Auto-reconnect succeeded (re-enabling effects)");
+
+                        _plugin.EnableWithoutWarning();
+                    }
+                    else
+                    {
+                        Logging.Current.Warn($"SABT: Auto-reconnect gave up after {attempts} attempts (effects remain disabled)");
+
+                        ForegroundPrompt.ShowDialog(
+                            SLoc.GetValue("SABT_Message_AutoReconnectFailed"),
+                            "Prompt.Pulley.png",
+                            false
+                        );
+                    }
+                }
+                catch (Exception exception)
+                {
+                    Logging.Current.Error($"SABT: Auto-reconnect error ({exception.Message})\nStack: {exception.StackTrace}");
+                }
+                finally
+                {
+                    Volatile.Write(ref _isReconnecting, 0);
+
+                    InvokePropertyChange(nameof(IsReconnecting));
+                }
+            });
+        }
+
+        /// <summary>Closes and re-opens the serial port (re-detecting the controller in case it re-enumerated), then checks every motor</summary>
+        /// <returns>Whether every mapped motor responded and at least one mapped motor is connected</returns>
+        public bool TryReconnect()
+        {
+            Disconnect(false);
+
+            DetectDevices(true);
+
+            if (!Connect())
+            {
+                return false;
+            }
+
+            bool didCheck = Check();
+
+            return didCheck && Motors.Any(m => m.IsConnected && m.Mapping.Key != Motor.MotorMapping.Unused.Key);
+        }
+
         /// <summary>Sends the given torque values (as fractions of maximum torque) to the motors, cycling through motors to reduce bus conflicts</summary>
         /// <remarks>Periodically checks motor status and applies thermal throttling if necessary</remarks>
         /// <returns>Whether the motor commands were sent successfully (if applicable)</returns>
@@ -956,9 +1071,9 @@ namespace User.ActiveBeltTensioner
 
         /// <summary>Identifies system devices that match the expected VID/PID for the controller board (or more specifically, the serial bridge we using on it)</summary>
         /// <returns>A list of <see cref="DeviceInstance" /> instances that match the expected parameters</returns>
-        public DeviceInstance[] DetectDevices()
+        public DeviceInstance[] DetectDevices(bool force = false)
         {
-            if (Device != null && Devices?.Length > 0)
+            if (!force && Device != null && Devices?.Length > 0)
             {
                 return Devices;
             }

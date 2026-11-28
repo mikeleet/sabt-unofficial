@@ -390,6 +390,7 @@ namespace User.ActiveBeltTensioner
         /// <returns>Whether the motor responded as expected (or has been set as disabled)</returns>
         public bool Check()
         {
+            _commandFailures = 0;
             IsConnected = false;
             Status = MotorStatus.Communicating;
 
@@ -745,13 +746,9 @@ namespace User.ActiveBeltTensioner
 
                 if (_commandFailures >= _maximumConsecutiveFaults)
                 {
-                    _controller.Stop(true);
+                    _commandFailures = 0;
 
-                    ForegroundPrompt.ShowDialog(
-                        SLoc.GetValue("SABT_Message_MotorConnectionLoss"),
-                        "Prompt.Pulley.png",
-                        false
-                    );
+                    _controller.HandleConnectionLoss(this);
                 }
 
                 return true;
