@@ -42,6 +42,7 @@ namespace SABT.FaultTests
             _filter = args.Length > 1 ? args[1] : null;
             double soakSeconds = args.Length > 0 && double.TryParse(args[0], out double s) ? s : 60;
 
+            Run("Checksum matches frames captured from the real rig", TestRealFrames);
             Run("Backoff delays double up to 30 s", TestBackoff);
             Run("Adaptive peak: decay, floor, initial value", TestAdaptivePeak);
             Run("Runaway detector thresholds", TestRunawayDetector);
@@ -229,6 +230,23 @@ namespace SABT.FaultTests
             }
         }
         // ---------------------------------------------------------------- unit tests
+
+        private static void TestRealFrames()
+        {
+            string[] frames =
+            {
+                "01-74-00-00-00-00-00-00-00-04", "02-74-00-00-00-00-00-00-00-F1",
+                "01-01-00-00-00-00-1B-5E-00-C7", "01-01-FF-FF-00-00-1B-5E-00-97",
+                "02-01-FF-FF-00-00-1C-42-00-B9", "02-01-00-01-00-00-1C-42-00-DE",
+                "02-01-FF-FE-00-00-1C-42-00-8E", "02-01-00-00-00-00-1C-42-00-E9"
+            };
+
+            foreach (string text in frames)
+            {
+                byte[] frame = text.Split('-').Select(b => Convert.ToByte(b, 16)).ToArray();
+                Assert(Motor.CalculateChecksum(frame, 9) == frame[9], "checksum mismatch for " + text);
+            }
+        }
 
         private static void TestBackoff()
         {
