@@ -198,6 +198,8 @@ namespace User.ActiveBeltTensioner
             get { return _idleTension; }
             set
             {
+                value = Math.Max(0.0, Math.Min(100.0, value));
+
                 if (Math.Abs(_idleTension - value) > double.Epsilon)
                 {
                     _idleTension = value;
@@ -559,6 +561,9 @@ namespace User.ActiveBeltTensioner
             get { return _smoothingFactor; }
             set
             {
+                // Above ~90% the smoothing filter barely moves; above 100% it becomes unstable (old-format files used 0-1000)
+                value = double.IsNaN(value) ? 10.0 : Math.Max(0.0, Math.Min(75.0, value));
+
                 if (Math.Abs(_smoothingFactor - value) > double.Epsilon)
                 {
                     _smoothingFactor = value;
@@ -573,6 +578,8 @@ namespace User.ActiveBeltTensioner
             get { return _engineStrength; }
             set
             {
+                value = Math.Max(0.0, Math.Min(100.0, value));
+
                 if (Math.Abs(_engineStrength - value) > double.Epsilon)
                 {
                     _engineStrength = value;
@@ -587,6 +594,8 @@ namespace User.ActiveBeltTensioner
             get { return _upshiftingStrength; }
             set
             {
+                value = Math.Max(0.0, Math.Min(100.0, value));
+
                 if (Math.Abs(_upshiftingStrength - value) > double.Epsilon)
                 {
                     _upshiftingStrength = value;

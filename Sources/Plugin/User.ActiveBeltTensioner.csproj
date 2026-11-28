@@ -157,6 +157,7 @@
     <Compile Include="SettingSlider.xaml.cs">
       <DependentUpon>SettingSlider.xaml</DependentUpon>
     </Compile>
+    <Compile Include="LegacySettingsMigration.cs" />
     <Compile Include="MarkdownFormattedText.cs" />
   </ItemGroup>
   <ItemGroup>

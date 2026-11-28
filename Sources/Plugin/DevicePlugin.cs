@@ -560,9 +560,19 @@ namespace User.ActiveBeltTensioner
         {
             Logging.Current.Info("SABT: Loading settings...");
 
-            DeviceSettings settings = this.ReadCommonSettings<DeviceSettings>(_settingsName, () => new DeviceSettings()) ?? new DeviceSettings();
+            // Old-Format (v0.x / v1 Fork) Files Must Be Converted Before Deserialising (Their 0-1000 Values Would Be Clamped Or Unstable)
+            DeviceSettings migrated = LegacySettingsMigration.TryMigrateFile();
 
-            return ConfigureSettings(settings);
+            DeviceSettings settings = migrated ?? this.ReadCommonSettings<DeviceSettings>(_settingsName, () => new DeviceSettings()) ?? new DeviceSettings();
+
+            DeviceSettings configured = ConfigureSettings(settings);
+
+            if (migrated != null)
+            {
+                configured.Persist?.Invoke();
+            }
+
+            return configured;
         }
 
         public void ResetSettings()

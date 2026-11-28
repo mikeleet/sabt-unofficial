@@ -43,6 +43,7 @@ namespace SABT.FaultTests
             double soakSeconds = args.Length > 0 && double.TryParse(args[0], out double s) ? s : 60;
 
             Run("Checksum matches frames captured from the real rig", TestRealFrames);
+            Run("Old-format (v1) settings are converted, not clamped", TestLegacyMigration);
             Run("Backoff delays double up to 30 s", TestBackoff);
             Run("Adaptive peak: decay, floor, initial value", TestAdaptivePeak);
             Run("Runaway detector thresholds", TestRunawayDetector);
@@ -246,6 +247,33 @@ namespace SABT.FaultTests
                 byte[] frame = text.Split('-').Select(b => Convert.ToByte(b, 16)).ToArray();
                 Assert(Motor.CalculateChecksum(frame, 9) == frame[9], "checksum mismatch for " + text);
             }
+        }
+
+        private static void TestLegacyMigration()
+        {
+            // A v1-fork settings file as found on a real rig (2026-11-28)
+            string v1 = "{\"SerialPort\":\"N/A\",\"IsEnabled\":false,\"StartAutomatically\":true,\"IsFlipped\":false,\"IdleTension\":0,\"MinimumTension\":0,\"MaximumTension\":600,\"MinimumSurge\":-20,\"MaximumSurge\":20,\"MinimumSway\":-20,\"MaximumSway\":20,\"MinimumHeave\":-20,\"MaximumHeave\":20,\"SideBias\":0,\"SmoothingFactor\":299,\"CorneringStrength\":1000,\"AccelerationStrength\":1000,\"BrakingStrength\":1000,\"JumpingStrength\":0,\"LandingStrength\":0,\"ShiftingStrength\":0,\"IsAdaptiveNormalizationEnabled\":true,\"AdaptiveDecayRate\":500,\"IsAutoReconnectEnabled\":false,\"SuppressActivationWarning\":true,\"MassageDuration\":5,\"MassageStrength\":500,\"AutoReconnectDelay\":3}";
+            var raw = Newtonsoft.Json.Linq.JObject.Parse(v1);
+            Assert(LegacySettingsMigration.IsLegacy(raw), "v1 file not recognised");
+
+            var settings = new DeviceSettings();
+            LegacySettingsMigration.Apply(raw, settings);
+            Assert(Math.Abs(settings.MaximumTension - 60) < 1e-9, "max tension " + settings.MaximumTension);
+            Assert(Math.Abs(settings.SmoothingFactor - 29.9) < 1e-9, "smoothing " + settings.SmoothingFactor);
+            Assert(settings.IdleTension == 0 && settings.RestingTension == 0, "idle/resting");
+            Assert(settings.SurgeStrength == 100 && settings.SwayStrength == 100 && settings.HeaveStrength == 0, "strengths");
+            Assert(settings.MinimumSurge == -20 && settings.MaximumSurge == 20 && settings.MaximumHeave == 20, "limits");
+            Assert(settings.IsAdaptiveNormalizationEnabled && settings.IsAutoReconnectEnabled && settings.SuppressActivationWarning && settings.StartAutomatically, "flags");
+            var m1 = settings.MotorConfigurations.First(c => c.Identifier == 1);
+            var m2 = settings.MotorConfigurations.First(c => c.Identifier == 2);
+            Assert(m1.Mapping == Motor.MotorMapping.LeftShoulder.Key && m1.Direction == Motor.MotorDirection.Clockwise.Key, "motor 1 mapping");
+            Assert(m2.Mapping == Motor.MotorMapping.RightShoulder.Key && m2.Direction == Motor.MotorDirection.AntiClockwise.Key, "motor 2 mapping");
+
+            // Without migration the same file would have been dangerous
+            var naive = Newtonsoft.Json.JsonConvert.DeserializeObject<DeviceSettings>(v1);
+            Assert(naive.MaximumTension == 100 && naive.SmoothingFactor <= 75, "setter clamps (max " + naive.MaximumTension + ", smoothing " + naive.SmoothingFactor + ")");
+
+            Assert(!LegacySettingsMigration.IsLegacy(Newtonsoft.Json.Linq.JObject.Parse("{\"PluginVersion\":\"2.0.0.0\",\"MaximumTension\":40}")), "v2 file treated as legacy");
         }
 
         private static void TestBackoff()
