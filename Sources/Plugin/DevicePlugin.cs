@@ -702,6 +702,12 @@ namespace User.ActiveBeltTensioner
                     {
                         if (!motorController.HasDevice)
                         {
+                            // Detect Before Giving Up (Activation Can Precede The Asynchronous Start-Up Detection; See Upstream Issue #109)
+                            motorController.Connect();
+                        }
+
+                        if (!motorController.HasDevice)
+                        {
                             ForegroundPrompt.ShowDialog(
                                 SLoc.GetValue("SABT_Message_NoDeviceDetected"),
                                 "Prompt.Controller.Configuration.png",

@@ -208,7 +208,11 @@ namespace User.ActiveBeltTensioner
 
                     _device = value;
 
-                    _plugin.Settings.DeviceIdentifier = _device?.Identifier;
+                    // Keep The Stored Identifier While The Controller Is Temporarily Absent (So It Is Re-Selected When It Returns)
+                    if (_device != null)
+                    {
+                        _plugin.Settings.DeviceIdentifier = _device.Identifier;
+                    }
 
                     InvokePropertyChange(nameof(Device));
                     InvokePropertyChange(nameof(HasDevice));
@@ -280,9 +284,17 @@ namespace User.ActiveBeltTensioner
 
             bool didConnect = false;
 
+            // Detect Lazily (External Controls Can Fire Before The Asynchronous Start-Up Detection Or Before The UI Was Ever Opened; See Upstream Issue #109)
+            if (Device == null)
+            {
+                Logging.Current.Info("SABT: No controller selected yet; detecting devices before connecting...");
+
+                DetectDevices(true);
+            }
+
             lock (_serialLock)
             {
-                if (_serialPort != null && _serialPort.IsOpen)
+                if (_serialPort != null && _serialPort.IsOpen && Device != null)
                 {
                     Logging.Current.Info("SABT: Serial port already open on device: " + Device.Name);
 
@@ -298,7 +310,7 @@ namespace User.ActiveBeltTensioner
 
                 if (Device == null)
                 {
-                    Logging.Current.Warn("SABT: Invalid device selection");
+                    Logging.Current.Warn("SABT: Invalid device selection (no motor controller with VID_1A86&PID_55D3 is present)");
 
                     EndAction(action);
 
@@ -1261,12 +1273,20 @@ namespace User.ActiveBeltTensioner
 
                 Device = null;
 
-                _plugin.Settings.DeviceIdentifier = null;
+                if (_plugin.IsEnabled)
+                {
+                    Logging.Current.Warn("SABT: Motor controller disappeared while effects were enabled (disabling effects)");
+
+                    _plugin.IsEnabled = false;
+                }
 
                 return Devices;
             }
 
+            string storedIdentifier = _plugin.Settings.DeviceIdentifier;
+
             Device = Devices.FirstOrDefault(device => string.Equals(device.Port, selectedPort, StringComparison.OrdinalIgnoreCase))
+                ?? Devices.FirstOrDefault(device => !string.IsNullOrEmpty(storedIdentifier) && string.Equals(device.Identifier, storedIdentifier, StringComparison.OrdinalIgnoreCase))
                 ?? Devices.First();
 
             _plugin.Settings.DeviceIdentifier = _device?.Identifier;
