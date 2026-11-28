@@ -735,6 +735,72 @@ namespace User.ActiveBeltTensioner
             }
         }
 
+        private bool _isRunawayProtectionEnabled = true;
+        /// <summary>Whether effects are disabled when a motor spins freely (belt, clamp or cord failure)</summary>
+        public bool IsRunawayProtectionEnabled
+        {
+            get { return _isRunawayProtectionEnabled; }
+            set
+            {
+                if (_isRunawayProtectionEnabled != value)
+                {
+                    _isRunawayProtectionEnabled = value;
+                    InvokePropertyChange(nameof(IsRunawayProtectionEnabled));
+                }
+            }
+        }
+
+        private double _runawaySpeed = 150.0;
+        /// <summary>Motor speed (rpm) treated as free-spinning when sustained</summary>
+        public double RunawaySpeed
+        {
+            get { return _runawaySpeed; }
+            set
+            {
+                double clampedValue = Math.Max(50.0, Math.Min(330.0, value));
+
+                if (Math.Abs(_runawaySpeed - clampedValue) > double.Epsilon)
+                {
+                    _runawaySpeed = clampedValue;
+                    InvokePropertyChange(nameof(RunawaySpeed));
+                }
+            }
+        }
+
+        private double _runawayDuration = 1.5;
+        /// <summary>Seconds the speed must stay above <see cref="RunawaySpeed"/> to trip</summary>
+        public double RunawayDuration
+        {
+            get { return _runawayDuration; }
+            set
+            {
+                double clampedValue = Math.Max(0.25, Math.Min(5.0, value));
+
+                if (Math.Abs(_runawayDuration - clampedValue) > double.Epsilon)
+                {
+                    _runawayDuration = clampedValue;
+                    InvokePropertyChange(nameof(RunawayDuration));
+                }
+            }
+        }
+
+        private double _runawayRevolutions = 10.0;
+        /// <summary>Revolutions in one direction without stopping that trip the protection</summary>
+        public double RunawayRevolutions
+        {
+            get { return _runawayRevolutions; }
+            set
+            {
+                double clampedValue = Math.Max(2.0, Math.Min(50.0, value));
+
+                if (Math.Abs(_runawayRevolutions - clampedValue) > double.Epsilon)
+                {
+                    _runawayRevolutions = clampedValue;
+                    InvokePropertyChange(nameof(RunawayRevolutions));
+                }
+            }
+        }
+
         public string ActiveProfileKey
         {
             get

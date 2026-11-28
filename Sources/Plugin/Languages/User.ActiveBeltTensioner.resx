@@ -749,4 +749,29 @@ Use **Run Connection Diagnostics** on the Configuration tab for a step-by-step c
   <data name="SABT_Error_Unknown" xml:space="preserve">
     <value>Unknown error (see the SimHub log).</value>
   </data>
+  <data name="SABT_Label_RunawayProtection" xml:space="preserve">
+    <value>Free-Spin Protection</value>
+  </data>
+  <data name="SABT_Label_RunawaySpeed" xml:space="preserve">
+    <value>Free-Spin Speed</value>
+  </data>
+  <data name="SABT_Label_RunawayDuration" xml:space="preserve">
+    <value>Free-Spin Time</value>
+  </data>
+  <data name="SABT_Label_RunawayRevolutions" xml:space="preserve">
+    <value>Free-Spin Revolutions</value>
+  </data>
+  <data name="SABT_Text_RunawayProtection" xml:space="preserve">
+    <value>• Stops all motors and disables effects when a motor spins without load, which happens when a **belt**, **clamp** or **cord** fails
+• Trips when a motor stays above the **speed** for the **time**, or turns more than the **revolutions** in one direction without stopping
+• Normal tensioning only turns the motors a fraction of a revolution; raise the limits only if the protection trips while everything is intact</value>
+  </data>
+  <data name="SABT_Message_RunawayDetected" xml:space="preserve">
+    <value>#Motor Spinning Freely
+Motor **#{0}** ({1}) kept spinning without resistance ({2}).
+
+[[This usually means a belt, clamp or cord has failed. All motors were stopped and effects disabled.]]
+
+Check the belts, clamps and cords before enabling effects again.</value>
+  </data>
 </root>

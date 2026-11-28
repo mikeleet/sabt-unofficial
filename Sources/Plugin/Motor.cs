@@ -399,6 +399,7 @@ namespace User.ActiveBeltTensioner
         public bool Check()
         {
             _commandFailures = 0;
+            ResetRunawayDetector();
             IsConnected = false;
             Status = MotorStatus.Communicating;
 
@@ -764,7 +765,69 @@ namespace User.ActiveBeltTensioner
 
             _commandFailures = 0;
 
+            CheckForRunaway(rx);
+
             return true;
+        }
+
+        private readonly RunawayDetector _runawayDetector = new RunawayDetector();
+        private long _lastRunawaySampleTicks = 0;
+
+        private double? _velocity = null;
+        /// <summary>The most recently reported motor speed in rpm (signed)</summary>
+        public double? Velocity
+        {
+            get { return _velocity; }
+            private set
+            {
+                if (_velocity != value)
+                {
+                    _velocity = value;
+                    InvokePropertyChange();
+                }
+            }
+        }
+
+        /// <summary>Feeds the speed reported in a drive-command reply to the runaway detector and stops all motors if it trips</summary>
+        private void CheckForRunaway(byte[] rx)
+        {
+            short velocity = (short)((rx[4] << 8) | rx[5]);
+            long now = Stopwatch.GetTimestamp();
+            double elapsed = _lastRunawaySampleTicks == 0 ? 0.0 : (now - _lastRunawaySampleTicks) * 1000.0 / Stopwatch.Frequency;
+
+            _lastRunawaySampleTicks = now;
+
+            Velocity = velocity;
+
+            DeviceSettings settings = _controller.Settings;
+
+            if (settings == null || !settings.IsRunawayProtectionEnabled)
+            {
+                _runawayDetector.Reset();
+
+                return;
+            }
+
+            _runawayDetector.SpeedThresholdRpm = settings.RunawaySpeed;
+            _runawayDetector.DurationMilliseconds = settings.RunawayDuration * 1000.0;
+            _runawayDetector.RevolutionLimit = settings.RunawayRevolutions;
+
+            if (_runawayDetector.Update(velocity, elapsed))
+            {
+                string reason = _runawayDetector.TripReason;
+
+                _runawayDetector.Reset();
+                _lastRunawaySampleTicks = 0;
+
+                _controller.HandleRunaway(this, reason);
+            }
+        }
+
+        /// <summary>Clears the runaway detector state (e.g. when effects are re-enabled)</summary>
+        public void ResetRunawayDetector()
+        {
+            _runawayDetector.Reset();
+            _lastRunawaySampleTicks = 0;
         }
 
         /// <summary>Constructs a byte 'frame' that can be understood by the motor controller</summary>

@@ -859,6 +859,57 @@ namespace User.ActiveBeltTensioner
             return received;
         }
 
+        internal DeviceSettings Settings
+        {
+            get { return _plugin.Settings; }
+        }
+
+        private int _isHandlingRunaway = 0;
+
+        /// <summary>Stops every motor and disables effects because the given motor appears to spin without load (belt, clamp or cord failure; upstream issue #105)</summary>
+        /// <remarks>Auto-reconnect never re-enables effects after this; the user has to check the hardware and enable effects again</remarks>
+        internal void HandleRunaway(Motor motor, string reason)
+        {
+            if (Interlocked.CompareExchange(ref _isHandlingRunaway, 1, 0) != 0)
+            {
+                return;
+            }
+
+            try
+            {
+                Logging.Current.Error($"SABT: #{motor.Identifier} motor ({motor.Mapping.Label}) appears to be spinning freely ({reason}); stopping all motors and disabling effects");
+
+                Stop(true);
+
+                foreach (Motor m in Motors)
+                {
+                    m.ResetRunawayDetector();
+                }
+
+                System.Threading.Tasks.Task.Run(() =>
+                {
+                    try
+                    {
+                        ForegroundPrompt.ShowDialog(
+                            string.Format(SLoc.GetValue("SABT_Message_RunawayDetected"), motor.Identifier, motor.Mapping.Label, reason),
+                            "Prompt.Pulley.png",
+                            false
+                        );
+                    }
+                    finally
+                    {
+                        Volatile.Write(ref _isHandlingRunaway, 0);
+                    }
+                });
+            }
+            catch
+            {
+                Volatile.Write(ref _isHandlingRunaway, 0);
+
+                throw;
+            }
+        }
+
         private int _isReconnecting = 0;
 
         /// <summary>Whether an automatic reconnection sequence is currently running</summary>

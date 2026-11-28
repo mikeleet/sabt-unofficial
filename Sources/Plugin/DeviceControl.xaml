@@ -584,6 +584,21 @@
                                             </StackPanel>
                                         </ContentControl>
 
+                                        <ContentControl Style="{StaticResource SettingStyle}">
+                                            <StackPanel>
+                                                <TextBlock TextWrapping="WrapWithOverflow" Margin="0,0,0,0">
+                                                    <Label Content="{SLoc SABT_Label_RunawayProtection}" Margin="-5,-4,0,0" FontWeight="Bold" />
+                                                    <styles:SHToggleCheckbox IsChecked="{Binding Settings.IsRunawayProtectionEnabled, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                                </TextBlock>
+                                                <local:SettingSlider Title="{SLoc SABT_Label_RunawaySpeed}" Unit="rpm" Minimum="50" Maximum="330" Step="5" Value="{Binding Settings.RunawaySpeed, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding Settings.IsRunawayProtectionEnabled}" />
+                                                <local:SettingSlider Title="{SLoc SABT_Label_RunawayDuration}" Unit="s" Minimum="0.25" Maximum="5.0" Step="0.25" Value="{Binding Settings.RunawayDuration, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding Settings.IsRunawayProtectionEnabled}" />
+                                                <local:SettingSlider Title="{SLoc SABT_Label_RunawayRevolutions}" Unit="" Minimum="2" Maximum="50" Step="1" Value="{Binding Settings.RunawayRevolutions, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding Settings.IsRunawayProtectionEnabled}" />
+                                                <TextBlock LineHeight="20" TextWrapping="WrapWithOverflow" Margin="5,0,0,5">
+                                                    <local:MarkdownFormattedText Key="SABT_Text_RunawayProtection" />
+                                                </TextBlock>
+                                            </StackPanel>
+                                        </ContentControl>
+
                                         <ContentControl Grid.Row="4" Grid.Column="0" Grid.ColumnSpan="2" Style="{StaticResource SettingStyle}">
                                             <StackPanel>
                                                 <local:SettingRangeSlider Grid.Column="0" Title="{SLoc SABT_Label_TemperatureThrottlingRange}" Unit="°C" Minimum="40" Maximum="80" Step="1" LeftValue="{Binding Settings.ReducedOutputTemperature, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" RightValue="{Binding Settings.StoppedOutputTemperature, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
