@@ -24,7 +24,7 @@ using WoteverLocalization;
 
 namespace User.ActiveBeltTensioner
 {
-    [PluginDescription("A control panel for the 'Simple Active Belt Tensioner'")]
+    [PluginDescription("A control panel for the 'Simple Active Belt Tensioner' (unofficial v2 build)")]
     [PluginAuthor("George Wilkins")]
     [PluginName("Simple Active Belt Tensioner")]
     public class DevicePlugin : IPlugin, IDataPlugin, IWPFSettingsV2, IReusable, INotifyPropertyChanged

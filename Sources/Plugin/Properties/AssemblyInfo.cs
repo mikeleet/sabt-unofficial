@@ -21,5 +21,5 @@ using System.Runtime.InteropServices;
  * actual release version number...
  */
 [assembly: AssemblyVersion("0.9.0.0")]
-[assembly: AssemblyFileVersion("0.9.0.0")]
-[assembly: AssemblyInformationalVersion("0.9.0")]
+[assembly: AssemblyFileVersion("0.9.0.2")]
+[assembly: AssemblyInformationalVersion("0.9.0+unofficial-v2.0.0")]
