@@ -178,8 +178,16 @@ namespace User.ActiveBeltTensioner
             Content = outerBorder;
         }
 
+        /// <summary>Test hook: when set, prompts are not shown and this returns the answer instead</summary>
+        internal static Func<string, bool> TestResponder { get; set; }
+
         public static bool ShowDialog(string message, string image = null, bool requiresDecision = false)
         {
+            if (TestResponder != null)
+            {
+                return TestResponder(message);
+            }
+
             bool result = false;
 
             Action showDialogAction = () =>
@@ -218,6 +226,13 @@ namespace User.ActiveBeltTensioner
 
         public static string ShowDialog(string message, string image, string inputDefault = "")
         {
+            if (TestResponder != null)
+            {
+                TestResponder(message);
+
+                return inputDefault;
+            }
+
             bool result = false;
             string value = inputDefault;
 

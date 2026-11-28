@@ -10,6 +10,7 @@ using System.Runtime.InteropServices;
 [assembly: AssemblyCopyright("Copyright © 2026")]
 [assembly: AssemblyTrademark("")]
 [assembly: AssemblyCulture("")]
+[assembly: InternalsVisibleTo("SABT.FaultTests")]
 
 [assembly: ComVisible(false)]
 [assembly: Guid("833040c9-fe5e-4ccf-b21d-71979e049b6b")]

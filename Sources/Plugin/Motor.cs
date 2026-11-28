@@ -413,9 +413,12 @@ namespace User.ActiveBeltTensioner
                 return false;
             }
 
-            if (Query(false))
+            // Unused Identifiers Are Usually Absent: A Short Timeout Keeps (Re)Connection Fast (Replies Arrive In ~3 ms)
+            int timeout = Mapping.Key == MotorMapping.Unused.Key ? 30 : 300;
+
+            if (Query(false, timeout))
             {
-                if (Query(true))
+                if (Query(true, timeout))
                 {
                     BeginTorqueRamp();
 
@@ -759,10 +762,12 @@ namespace User.ActiveBeltTensioner
 
         private long _torqueRampStartTicks = 0;
 
-        /// <summary>Starts the torque ramp-in (called whenever this motor (re)connects)</summary>
+        private volatile bool _isTorqueRampPending = false;
+
+        /// <summary>Arms the torque ramp-in (called whenever this motor (re)connects); the ramp starts with the next torque command, so time spent probing other motors does not use it up</summary>
         public void BeginTorqueRamp()
         {
-            _torqueRampStartTicks = Stopwatch.GetTimestamp();
+            _isTorqueRampPending = true;
         }
 
         /// <summary>The current torque ramp factor (0 to 1)</summary>
@@ -770,6 +775,14 @@ namespace User.ActiveBeltTensioner
         {
             get
             {
+                if (_isTorqueRampPending)
+                {
+                    _isTorqueRampPending = false;
+                    _torqueRampStartTicks = Stopwatch.GetTimestamp();
+
+                    return 0.0;
+                }
+
                 if (_torqueRampStartTicks == 0)
                 {
                     return 1.0;

@@ -54,6 +54,9 @@ namespace User.ActiveBeltTensioner
         private readonly object _telemetryLock = new object();
         private readonly object _persistLock = new object();
         private int _consecutiveLoopErrors = 0;
+
+        /// <summary>Control loop counters for diagnostics/tests: [0] enabled-check passes, [1] disabled, [2] torque sends</summary>
+        internal readonly long[] LoopCounters = new long[4];
         private const int _maximumConsecutiveLoopErrors = 200;
         private volatile bool _isEnding = false;
         private TelemetrySnapshot _latestTelemetry;
@@ -705,6 +708,37 @@ namespace User.ActiveBeltTensioner
 
         private long _latestTelemetryTicks = 0;
 
+        /// <summary>Test hook: replaces the latest telemetry as if SimHub had delivered it now</summary>
+        internal void InjectTelemetry(TelemetrySnapshot snapshot, long? ticks = null)
+        {
+            lock (_telemetryLock)
+            {
+                _latestTelemetry = snapshot;
+                _latestTelemetryTicks = ticks ?? Stopwatch.GetTimestamp();
+            }
+
+            _hasTelemetryArrived.Set();
+        }
+
+        /// <summary>Test hook: runs the control loop on a background thread without SimHub (no telemetry graph updates)</summary>
+        internal Thread StartControlLoopForTesting()
+        {
+            _physicsCalculator = new PhysicsForceCalculator(Settings);
+            _runControlLoop = true;
+
+            Thread thread = new Thread(ControlLoop) { IsBackground = true, Name = "SABT.ControlLoop.Test" };
+            thread.Start();
+
+            return thread;
+        }
+
+        /// <summary>Test hook: stops the control loop started by <see cref="StartControlLoopForTesting"/></summary>
+        internal void StopControlLoopForTesting()
+        {
+            _runControlLoop = false;
+            _hasTelemetryArrived.Set();
+        }
+
         /// <summary>Telemetry older than this is treated as 'not driving' (idle tension), e.g. when SimHub stops sending data</summary>
         public const double TelemetryTimeoutMilliseconds = 500.0;
 
@@ -909,8 +943,12 @@ namespace User.ActiveBeltTensioner
                     }
 
                     // Check State
+                    LoopCounters[0]++;
+
                     if (!IsEnabled)
                     {
+                        LoopCounters[1]++;
+
                         _hasBeenInactive = true;
 
                         continue;
@@ -994,6 +1032,8 @@ namespace User.ActiveBeltTensioner
                     // Send To Motors
                     if (!motorController.IsBusy && motorController.HasDevice)
                     {
+                        LoopCounters[2]++;
+
                         motorController.SetTorques(
                             leftShoulderTarget,
                             rightShoulderTarget,

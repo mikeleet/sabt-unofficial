@@ -322,6 +322,14 @@ namespace User.ActiveBeltTensioner
 
                     while (retry < retries)
                     {
+                        if (Device == null)
+                        {
+                            // Re-Detection Found No Controller
+                            LastConnectionError = SLoc.GetValue("SABT_Error_NoController");
+
+                            break;
+                        }
+
                         try
                         {
                             try { _serialPort?.Dispose(); } catch { }
@@ -354,7 +362,7 @@ namespace User.ActiveBeltTensioner
                         {
                             Logging.Current.Warn("SABT: Serial port access failure (" + (retry++) + "/" + retries + "): " + ex.Message);
 
-                            LastConnectionError = string.Format(SLoc.GetValue("SABT_Error_PortInUse"), Device.Port);
+                            LastConnectionError = string.Format(SLoc.GetValue("SABT_Error_PortInUse"), Device?.Port ?? "?");
 
                             Thread.Sleep(150);
                         }
@@ -362,7 +370,7 @@ namespace User.ActiveBeltTensioner
                         {
                             Logging.Current.Warn("SABT: Serial I/O open failure (" + (retry++) + "/" + retries + "): " + ex.Message);
 
-                            LastConnectionError = string.Format(SLoc.GetValue("SABT_Error_PortIO"), Device.Port, ex.Message);
+                            LastConnectionError = string.Format(SLoc.GetValue("SABT_Error_PortIO"), Device?.Port ?? "?", ex.Message);
 
                             Thread.Sleep(300);
                         }
@@ -1140,6 +1148,9 @@ namespace User.ActiveBeltTensioner
             return IsPortOpen() && Motors.Any(m => m.IsConnected && m.Mapping.Key != Motor.MotorMapping.Unused.Key);
         }
 
+        /// <summary>Diagnostics/tests: [0] SetTorques passes with an open port, [1] drive commands issued</summary>
+        internal readonly long[] TorqueCounters = new long[2];
+
         private long _portUnavailableSinceTicks = 0;
         private readonly long _portUnavailableGraceTicks = System.Diagnostics.Stopwatch.Frequency * 2; // 2 s
         private readonly long _motorRecoveryIntervalTicks = System.Diagnostics.Stopwatch.Frequency * 2; // 2 s
@@ -1189,6 +1200,8 @@ namespace User.ActiveBeltTensioner
             }
 
             StartAction(out string action);
+
+            TorqueCounters[0]++;
 
             try
             {
@@ -1281,6 +1294,7 @@ namespace User.ActiveBeltTensioner
                             }
 
                             // Send Command
+                            TorqueCounters[1]++;
                             motor.SetTorque(motorTorque);
 
                             hasCommanded = true;
@@ -1305,6 +1319,12 @@ namespace User.ActiveBeltTensioner
 
             return true;
         }
+        /// <summary>The in-progress action names (diagnostics and tests)</summary>
+        internal string[] ActiveActions
+        {
+            get { lock (_actionLock) { return _actionsIdentifiers.ToArray(); } }
+        }
+
         /// <summary>Runs a manual motor action (shake/tension test) as a tracked action, so the control loop does not command the motors at the same time (old fork behaviour); never throws</summary>
         public bool RunExclusive(Func<bool> motorAction, [CallerMemberName] string name = "")
         {
