@@ -947,6 +947,11 @@ namespace User.ActiveBeltTensioner
 
             StartAction(out string action);
 
+            _isLoadingMotorConfigurations = true;
+
+            DeduplicateMotorConfigurations();
+            RestoreMotorConfigurationsFromBackupIfLost();
+
             foreach (Motor motor in Motors)
             {
                 MotorConfiguration motorConfiguration = _plugin.Settings.MotorConfigurations.FirstOrDefault(m => m.Identifier == motor.Identifier);
@@ -968,11 +973,122 @@ namespace User.ActiveBeltTensioner
                     Logging.Current.Info($"SABT: Using stored configuration for motor #{motor.Identifier} ({motorConfiguration.Identifier}, {motorConfiguration.Mapping}, {motorConfiguration.Direction})");
                 }
 
-                motor.Mapping = Motor.MotorMapping.Mappings.DefaultIfEmpty(Motor.MotorMapping.Unused).First(x => x.Key == motorConfiguration.Mapping);
-                motor.Direction = Motor.MotorDirection.Directions.DefaultIfEmpty(Motor.MotorDirection.Clockwise).First(x => x.Key == motorConfiguration.Direction);
+                motor.Mapping = Motor.MotorMapping.Mappings.Where(x => x.Key == motorConfiguration.Mapping).DefaultIfEmpty(Motor.MotorMapping.Unused).First();
+                motor.Direction = Motor.MotorDirection.Directions.Where(x => x.Key == motorConfiguration.Direction).DefaultIfEmpty(Motor.MotorDirection.Clockwise).First();
+
+                if (motor.Mapping.Key != motorConfiguration.Mapping)
+                {
+                    Logging.Current.Warn($"SABT: Stored mapping {motorConfiguration.Mapping} for motor #{motor.Identifier} could not be applied (now {motor.Mapping.Key})");
+                }
             }
 
+            _isLoadingMotorConfigurations = false;
+            _hasLoadedMotorConfigurations = true;
+
             EndAction(action);
+        }
+
+        private volatile bool _hasLoadedMotorConfigurations = false;
+        private volatile bool _isLoadingMotorConfigurations = false;
+
+        /// <summary>Path of the sidecar copy of the motor configurations, used to recover mappings if the main settings file is lost or reset by a failed read</summary>
+        private static string MotorConfigurationBackupPath
+        {
+            get { return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "PluginsData", "Common", "SimpleActiveBeltTensioner.Motors.json"); }
+        }
+
+        /// <summary>Removes duplicate configuration entries for the same motor identifier (keeping the first)</summary>
+        private void DeduplicateMotorConfigurations()
+        {
+            var seen = new HashSet<byte>();
+            var configurations = _plugin.Settings.MotorConfigurations;
+
+            for (int i = 0; i < configurations.Count; i++)
+            {
+                if (configurations[i] == null || !seen.Add(configurations[i].Identifier))
+                {
+                    Logging.Current.Warn($"SABT: Removing duplicate motor configuration entry at index {i}");
+
+                    configurations.RemoveAt(i--);
+                }
+            }
+        }
+
+        /// <summary>Restores the motor configurations from the sidecar backup when the settings hold no mapped motors but the backup does</summary>
+        /// <remarks>Guards against the mapping loss reported in upstream issue #116</remarks>
+        private void RestoreMotorConfigurationsFromBackupIfLost()
+        {
+            try
+            {
+                if (_plugin.Settings.MotorConfigurations.Any(c => c.Mapping != Motor.MotorMapping.Unused.Key))
+                {
+                    return;
+                }
+
+                if (!File.Exists(MotorConfigurationBackupPath))
+                {
+                    return;
+                }
+
+                var backup = Newtonsoft.Json.JsonConvert.DeserializeObject<List<MotorConfiguration>>(File.ReadAllText(MotorConfigurationBackupPath));
+
+                if (backup == null || !backup.Any(c => c != null && c.Mapping != Motor.MotorMapping.Unused.Key))
+                {
+                    return;
+                }
+
+                Logging.Current.Warn("SABT: Settings contain no motor mappings but the backup does; restoring mappings from " + MotorConfigurationBackupPath);
+
+                _plugin.Settings.MotorConfigurations.Clear();
+
+                foreach (MotorConfiguration configuration in backup.Where(c => c != null))
+                {
+                    _plugin.Settings.MotorConfigurations.Add(configuration);
+                }
+            }
+            catch (Exception exception)
+            {
+                Logging.Current.Warn("SABT: Could not read the motor configuration backup (" + exception.Message + ")");
+            }
+        }
+
+        /// <summary>Writes the motor configurations to the sidecar backup file</summary>
+        private void WriteMotorConfigurationBackup()
+        {
+            try
+            {
+                string json = Newtonsoft.Json.JsonConvert.SerializeObject(_plugin.Settings.MotorConfigurations.ToList(), Newtonsoft.Json.Formatting.Indented);
+                string temporaryPath = MotorConfigurationBackupPath + ".tmp";
+
+                Directory.CreateDirectory(Path.GetDirectoryName(MotorConfigurationBackupPath));
+                File.WriteAllText(temporaryPath, json);
+
+                if (File.Exists(MotorConfigurationBackupPath))
+                {
+                    File.Replace(temporaryPath, MotorConfigurationBackupPath, null);
+                }
+                else
+                {
+                    File.Move(temporaryPath, MotorConfigurationBackupPath);
+                }
+            }
+            catch (Exception exception)
+            {
+                Logging.Current.Warn("SABT: Could not write the motor configuration backup (" + exception.Message + ")");
+            }
+        }
+
+        /// <summary>Called by a <see cref="Motor" /> when its mapping or direction changes; saves and persists the configuration immediately</summary>
+        internal void OnMotorConfigurationChanged()
+        {
+            if (_isLoadingMotorConfigurations || !_hasLoadedMotorConfigurations)
+            {
+                return;
+            }
+
+            SaveMotorConfigurations();
+
+            _plugin.Settings.Persist?.Invoke();
         }
 
         public void ClearMotorConfigurations()
@@ -994,6 +1110,14 @@ namespace User.ActiveBeltTensioner
         /// <summary>Saves the motor configurations to the persisted plugin settings</summary>
         public void SaveMotorConfigurations()
         {
+            if (!_hasLoadedMotorConfigurations)
+            {
+                // Saving before loading would overwrite the stored mappings with the in-memory defaults (all unused)
+                Logging.Current.Warn("SABT: Skipping motor configuration save (configurations not loaded yet)");
+
+                return;
+            }
+
             Logging.Current.Info("SABT: Saving motor configurations...");
 
             StartAction(out string action);
@@ -1017,6 +1141,8 @@ namespace User.ActiveBeltTensioner
                 motorConfiguration.Mapping = motor.Mapping.Key;
                 motorConfiguration.Direction = motor.Direction.Key;
             }
+
+            WriteMotorConfigurationBackup();
 
             EndAction(action);
         }

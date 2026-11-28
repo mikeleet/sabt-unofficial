@@ -51,6 +51,7 @@ namespace User.ActiveBeltTensioner
 
         private readonly object _motorControllerLock = new object();
         private readonly object _telemetryLock = new object();
+        private readonly object _persistLock = new object();
         private TelemetrySnapshot _latestTelemetry;
 
         private PhysicsForceCalculator _physicsCalculator;
@@ -378,9 +379,11 @@ namespace User.ActiveBeltTensioner
             // Initialise Motor Controller
             MotorController = new MotorController(this);
 
+            // Load Motor Mappings Synchronously (So No Save Can Run Before Them; See Upstream Issue #116)
+            MotorController.LoadMotorConfigurations();
+
             DoWithoutWaiting(devicePlugin =>
             {
-                devicePlugin.MotorController.LoadMotorConfigurations();
                 devicePlugin.MotorController.DetectDevices();
                 devicePlugin.MotorController.DetectMotors();
             });
@@ -413,7 +416,11 @@ namespace User.ActiveBeltTensioner
             {
                 Logging.Current.Info("SABT: Persisting settings...");
 
-                this.SaveCommonSettings(_settingsName, configuredSettings);
+                // Serialise Writes (Concurrent Saves From The UI, Control & Telemetry Threads Could Corrupt The File)
+                lock (_persistLock)
+                {
+                    this.SaveCommonSettings(_settingsName, configuredSettings);
+                }
             };
             configuredSettings.PropertyChanged += OnSettingsChanged;
 
@@ -570,7 +577,10 @@ namespace User.ActiveBeltTensioner
 
             MotorController.SaveMotorConfigurations();
 
-            this.SaveCommonSettings(_settingsName, Settings);
+            lock (_persistLock)
+            {
+                this.SaveCommonSettings(_settingsName, Settings);
+            }
 
             _runControlLoop = false;
             _hasTelemetryArrived.Set();

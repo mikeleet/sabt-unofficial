@@ -142,13 +142,16 @@ namespace User.ActiveBeltTensioner
             get { return _mapping; }
             set
             {
-                if (_mapping.Label == value.Label)
+                // Compare by key: labels come from localisation and may not be unique (or loaded) yet
+                if (_mapping.Key == value.Key)
                 {
                     return;
                 }
 
                 if (!_controller.CanMap(this, value))
                 {
+                    Logging.Current.Warn($"SABT: #{Identifier} motor mapping change {_mapping.Key} -> {value.Key} rejected");
+
                     Application.Current?.Dispatcher.BeginInvoke(
                         DispatcherPriority.DataBind,
                         new Action(() => InvokePropertyChange(nameof(Mapping)))
@@ -157,10 +160,13 @@ namespace User.ActiveBeltTensioner
                     return;
                 }
 
+                Logging.Current.Info($"SABT: #{Identifier} motor mapping changed {_mapping.Key} -> {value.Key}");
+
                 _mapping = value;
                 InvokePropertyChange(nameof(Mapping));
 
                 _controller.Refresh();
+                _controller.OnMotorConfigurationChanged();
             }
         }
 
@@ -174,6 +180,8 @@ namespace User.ActiveBeltTensioner
                 {
                     _direction = value;
                     InvokePropertyChange();
+
+                    _controller.OnMotorConfigurationChanged();
                 }
             }
         }
