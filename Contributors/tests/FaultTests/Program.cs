@@ -54,6 +54,7 @@ namespace SABT.FaultTests
             Run("Normal operation commands both mapped motors", TestNormalOperation);
             Run("USB unplug, re-enumeration COM6->COM7, auto-recovery", TestUsbUnplugReplug);
             Run("One motor silent: per-motor drop-out and recovery", TestSingleMotorRecovery);
+            Run("Missed status replies keep temperature and thermal throttling", TestMissedStatusReply);
             Run("Motor resets to velocity mode: torque mode re-asserted", TestModeReset);
             Run("Noisy bus (drops, corrupt replies, write timeouts)", TestNoisyBus);
             Run("All motors lose power: reconnect and re-enable", TestAllMotorsPowerLoss);
@@ -516,6 +517,53 @@ namespace SABT.FaultTests
                 Assert(WaitFor(() => rig.Controller.Motors[1].IsConnected, 5), "motor 2 not recovered");
                 Assert(Log.Contains("motor recovered"), "recovery not logged");
                 rig.AssertHealthy("after single motor recovery");
+            }
+        }
+
+        /// <summary>Rig 2026-11-29: motor 1 misses single status replies under load. That blanked MotorTemperature1 for 3-15 s
+        /// (until the next shared 3 s query landed on it and succeeded) and the thermal throttle treated the blank as cool</summary>
+        private static void TestMissedStatusReply()
+        {
+            using (var rig = new Rig())
+            {
+                Motor m1 = rig.Controller.Motors[0];
+                SimulatedMotor sim = rig.Bus.Motors[1];
+
+                lock (rig.Bus.Sync) { sim.Temperature = 50; } // between ReducedOutputTemperature 45 and StoppedOutputTemperature 55
+                Assert(WaitFor(() => m1.Temperature == 50 && m1.ThermalOutput < 0.99, 8), "motor 1 reports 50 C and is throttled: " + m1.Temperature + " " + m1.ThermalOutput);
+                double throttled = m1.ThermalOutput;
+                long missedBefore = m1.MissedReplies;
+                int queriesBefore = sim.QueryFrames;
+
+                sim.DropQueries = 2;
+                bool wasBlank = false, wasUnthrottled = false;
+                Stopwatch sw = Stopwatch.StartNew();
+
+                while (sw.Elapsed.TotalSeconds < 10 && !(sim.DropQueries == 0 && sim.QueryFrames >= queriesBefore + 3))
+                {
+                    if (m1.Temperature == null) { wasBlank = true; }
+                    if (m1.ThermalOutput > throttled + 0.01) { wasUnthrottled = true; }
+                    Thread.Sleep(1);
+                }
+
+                double recovered = sw.Elapsed.TotalSeconds;
+                Assert(sim.DropQueries == 0 && sim.QueryFrames >= queriesBefore + 3, "two dropped and one answered status query were sent");
+                Assert(!wasBlank, "temperature went blank after a missed status reply");
+                Assert(!wasUnthrottled, "thermal throttling was lifted after a missed status reply");
+                Assert(m1.MissedReplies >= missedBefore + 2, "missed replies not counted (" + (m1.MissedReplies - missedBefore) + ")");
+                Assert(recovered < 4.5, $"a failed status query is retried after 250 ms, not after the next 3 s slot (took {recovered:F1} s)");
+                Assert(rig.Controller.Motors[1].MissedReplies == 0, "motor 2 counted misses of motor 1");
+
+                // Status Replies Gone For Longer Than The Hold Time: The Reading Is Dropped, Throttling Is Kept
+                sim.DropQueries = 100000;
+                Assert(WaitFor(() => m1.Temperature == null, Motor.TemperatureHoldMilliseconds / 1000.0 + 4), "stale temperature not dropped after the hold time");
+                Thread.Sleep(200);
+                Assert(m1.ThermalOutput <= throttled + 0.01, "an unknown temperature was treated as cool (output " + m1.ThermalOutput + ")");
+
+                sim.DropQueries = 0;
+                Assert(WaitFor(() => m1.Temperature == 50, 2), "temperature not read again after replies resumed");
+                Assert(rig.Plugin.IsEnabled, "effects disabled by missed status replies");
+                rig.AssertHealthy("after missed status replies");
             }
         }
 

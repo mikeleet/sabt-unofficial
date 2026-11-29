@@ -18,6 +18,9 @@ namespace SABT.FaultTests
         public short Velocity;
         public volatile int DriveFrames;
         public volatile int ModeFrames;
+        public volatile int QueryFrames;
+        /// <summary>The next n status (0x74) requests get no reply (the rig's motor 1 misses single replies under load)</summary>
+        public volatile int DropQueries;
         public short LastTorque;
         public readonly List<(long ticks, short torque)> TorqueLog = new List<(long, short)>();
     }
@@ -107,6 +110,12 @@ namespace SABT.FaultTests
                         if (motor.TorqueLog.Count > 20000) { motor.TorqueLog.RemoveRange(0, 10000); }
                         break;
                     case 0x74:
+                        motor.QueryFrames++;
+                        if (motor.DropQueries > 0)
+                        {
+                            motor.DropQueries--;
+                            return new byte[0];
+                        }
                         break;
                     default:
                         return new byte[0];

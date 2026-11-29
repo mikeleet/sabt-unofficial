@@ -238,7 +238,7 @@ namespace User.ActiveBeltTensioner
         private readonly long _motorCommandTicks;
         private long _lastCommandTicks = 0;
         private readonly long _motorQueryTicks;
-        private long _lastQueryTicks = 0;
+        private readonly long _motorQueryRetryTicks = System.Diagnostics.Stopwatch.Frequency / 4; // 250 ms
 
         public MotorController(DevicePlugin plugin)
         {
@@ -1233,46 +1233,57 @@ namespace User.ActiveBeltTensioner
                         }
                         else if (motor.IsConnected && motor.Mapping.Key != Motor.MotorMapping.Unused.Key)
                         {
-                            // Query Motor Status (Short Timeout: Replies Take ~3 ms, A Long Wait Would Stall Every Belt)
-                            if (currentTicks - _lastQueryTicks >= _motorQueryTicks)
+                            // Query Motor Status Per Motor (Short Timeout: Replies Take ~3 ms, A Long Wait Would Stall Every Belt).
+                            // A Missed Reply Is Retried After 250 ms Instead Of Waiting For The Next 3 s Slot
+                            if (currentTicks >= motor.NextQueryTicks)
                             {
-                                motor.Query(true, 30);
+                                bool isAnswered = motor.Query(true, 30);
 
-                                _lastQueryTicks = currentTicks;
+                                motor.NextQueryTicks = currentTicks + (isAnswered ? _motorQueryTicks : _motorQueryRetryTicks);
                             }
 
                             // Apply Thermal Throttling
-                            int reductionRange = _plugin.Settings.StoppedOutputTemperature - _plugin.Settings.ReducedOutputTemperature;
                             double outputReduction = 1.0;
+                            byte? temperature = motor.Temperature;
 
-                            if (motor.Temperature >= _plugin.Settings.ReducedOutputTemperature)
+                            if (temperature.HasValue)
                             {
-                                motor.Status = Motor.MotorStatus.Overheating;
+                                int reductionRange = _plugin.Settings.StoppedOutputTemperature - _plugin.Settings.ReducedOutputTemperature;
 
-                                double motorReduction = Math.Max(0.0, Math.Min(1.0,
-                                    (_plugin.Settings.StoppedOutputTemperature - (motor.Temperature ?? 0)) / (double)reductionRange
-                                ));
+                                if (temperature.Value >= _plugin.Settings.ReducedOutputTemperature)
+                                {
+                                    motor.Status = Motor.MotorStatus.Overheating;
 
-                                outputReduction = Math.Min(outputReduction, motorReduction);
+                                    double motorReduction = Math.Max(0.0, Math.Min(1.0,
+                                        (_plugin.Settings.StoppedOutputTemperature - temperature.Value) / (double)reductionRange
+                                    ));
+
+                                    outputReduction = Math.Min(outputReduction, motorReduction);
+                                }
+
+                                if (temperature.Value >= _plugin.Settings.StoppedOutputTemperature)
+                                {
+                                    motor.Status = Motor.MotorStatus.Overheated;
+
+                                    outputReduction = 0.0;
+                                }
+
+                                if (
+                                    temperature.Value < _plugin.Settings.ReducedOutputTemperature &&
+                                    (motor.Status.Key == Motor.MotorStatus.Overheating.Key || motor.Status.Key == Motor.MotorStatus.Overheated.Key)
+                                )
+                                {
+                                    // Cooled Down Again
+                                    motor.Status = Motor.MotorStatus.Connected;
+                                }
+
+                                motor.ThermalOutput = outputReduction;
                             }
-
-                            if (motor.Temperature >= _plugin.Settings.StoppedOutputTemperature)
+                            else
                             {
-                                motor.Status = Motor.MotorStatus.Overheated;
-
-                                outputReduction = 0.0;
+                                // Unknown Temperature Is Never Treated As Cool: Keep The Last Throttling Until A Reading Arrives
+                                outputReduction = motor.ThermalOutput;
                             }
-
-                            if (
-                                (motor.Temperature ?? 0) < _plugin.Settings.ReducedOutputTemperature &&
-                                (motor.Status.Key == Motor.MotorStatus.Overheating.Key || motor.Status.Key == Motor.MotorStatus.Overheated.Key)
-                            )
-                            {
-                                // Cooled Down Again
-                                motor.Status = Motor.MotorStatus.Connected;
-                            }
-
-                            motor.ThermalOutput = outputReduction;
 
                             // Map Torque Output
                             double motorTorque = 0.0;

@@ -292,6 +292,31 @@ namespace User.ActiveBeltTensioner
             }
         }
 
+        /// <summary>How long the last good temperature is kept while status replies are missed. A single missed reply used to blank the reading until the next query (3 s or more) and lift thermal throttling meanwhile</summary>
+        public const double TemperatureHoldMilliseconds = 10000.0;
+
+        private long _lastTemperatureTicks = 0;
+
+        /// <summary>Whether the last good temperature reading is missing or older than <see cref="TemperatureHoldMilliseconds" /></summary>
+        public bool IsTemperatureStale =>
+            _lastTemperatureTicks == 0 ||
+            (Stopwatch.GetTimestamp() - _lastTemperatureTicks) * 1000.0 / Stopwatch.Frequency > TemperatureHoldMilliseconds;
+
+        private long _missedReplies = 0;
+        /// <summary>Replies to drive and status commands this mapped motor missed since SimHub started (wiring diagnostics: compare the motors)</summary>
+        public long MissedReplies => Interlocked.Read(ref _missedReplies);
+
+        private void RecordMissedReply()
+        {
+            if (Mapping.Key != MotorMapping.Unused.Key)
+            {
+                Interlocked.Increment(ref _missedReplies);
+            }
+        }
+
+        /// <summary>When the control loop queries this motor's status next (managed by the <see cref="MotorController" />)</summary>
+        internal long NextQueryTicks { get; set; } = 0;
+
         private const short _maximumConsecutiveFaults = 50;
         private const byte _torqueMode = 0x01;
         private const short _torqueLimit = 12000;
@@ -329,6 +354,7 @@ namespace User.ActiveBeltTensioner
             Temperature = null;
             HighestTemperature = null;
             MostFaults = 0;
+            _lastTemperatureTicks = 0;
         }
 
         /// <summary>Assigns the identifier to the motor via a series of guided prompts</summary>
@@ -501,12 +527,20 @@ namespace User.ActiveBeltTensioner
                 Angle = rx[7];
                 // Error = rx[8];
 
+                _lastTemperatureTicks = Stopwatch.GetTimestamp();
+
                 return true;
             }
 
-            Torque = null;
-            Angle = null;
-            Temperature = null;
+            RecordMissedReply();
+
+            // Keep The Last Good Reading Through Missed Replies; Drop It Only Once It Is Stale (The Motor Is Really Gone)
+            if (IsTemperatureStale)
+            {
+                Torque = null;
+                Angle = null;
+                Temperature = null;
+            }
 
             return false;
         }
@@ -829,6 +863,8 @@ namespace User.ActiveBeltTensioner
 
             if (!_controller.WriteFrameReadFrame(tx, rx, 5))
             {
+                RecordMissedReply();
+
                 _commandFailures++;
 
                 if (_commandFailures > MostFaults)

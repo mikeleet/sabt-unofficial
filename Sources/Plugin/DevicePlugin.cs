@@ -513,6 +513,10 @@ namespace User.ActiveBeltTensioner
             pluginManager.AttachDelegate("SABT.MotorTorque2", typeof(DevicePlugin), () => MotorController.Motors[1].Torque);
             pluginManager.AttachDelegate("SABT.MotorTorque3", typeof(DevicePlugin), () => MotorController.Motors[2].Torque);
             pluginManager.AttachDelegate("SABT.MotorTorque4", typeof(DevicePlugin), () => MotorController.Motors[3].Torque);
+            pluginManager.AttachDelegate("SABT.MotorMissedReplies1", typeof(DevicePlugin), () => MotorController.Motors[0].MissedReplies);
+            pluginManager.AttachDelegate("SABT.MotorMissedReplies2", typeof(DevicePlugin), () => MotorController.Motors[1].MissedReplies);
+            pluginManager.AttachDelegate("SABT.MotorMissedReplies3", typeof(DevicePlugin), () => MotorController.Motors[2].MissedReplies);
+            pluginManager.AttachDelegate("SABT.MotorMissedReplies4", typeof(DevicePlugin), () => MotorController.Motors[3].MissedReplies);
 
             // Initialise Motor Controller
             MotorController = new MotorController(this);
