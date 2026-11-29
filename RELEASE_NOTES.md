@@ -1,3 +1,20 @@
+# SABT Unofficial v2.0.1
+
+Bug-fix release on top of v2.0.0 (found while testing on a real two-motor rig).
+
+- **Start-up auto-enable now retries after a game switch.** SimHub unloads and re-initialises the plugin on the same
+  instance whenever the running game changes. A flag set while unloading was never cleared, so the "Enable Effects
+  When SimHub Starts" loop gave up at once after every game change (log: `Could not enable effects automatically at
+  start-up`). If the effects were already on, nothing changed; if they were not on yet (controller still enumerating,
+  a USB hiccup at start), they stayed off until enabled by hand. New fault test:
+  *Re-Init after End (game switch) clears the ending flag*.
+
+Tests: 18/18 fault/soak tests (60 s soak with random faults, 0 unhandled exceptions), 78/78 Python tests.
+File version 0.9.0.3, informational version `0.9.0+unofficial-v2.0.1`. Settings and motor mappings from v2.0.0
+are used as they are.
+
+---
+
 # SABT Unofficial v2.0.0
 
 An unofficial build of the [Simple Active Belt Tensioner](https://github.com/GeorgeWilkins/Simple-Active-Belt-Tensioner)
