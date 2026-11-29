@@ -43,6 +43,7 @@ namespace SABT.FaultTests
             double soakSeconds = args.Length > 0 && double.TryParse(args[0], out double s) ? s : 60;
 
             Run("Checksum matches frames captured from the real rig", TestRealFrames);
+            Run("Re-Init after End (game switch) clears the ending flag", TestReinitAfterEnd);
             Run("Old-format (v1) settings are converted, not clamped", TestLegacyMigration);
             Run("Backoff delays double up to 30 s", TestBackoff);
             Run("Adaptive peak: decay, floor, initial value", TestAdaptivePeak);
@@ -231,6 +232,19 @@ namespace SABT.FaultTests
             }
         }
         // ---------------------------------------------------------------- unit tests
+
+        /// <summary>SimHub calls End() then Init() on the same instance at every game switch (rig log 2026-11-28): the
+        /// start-up auto-enable loop must run again, so Init must clear the flag End set</summary>
+        private static void TestReinitAfterEnd()
+        {
+            var plugin = new DevicePlugin();
+            var field = typeof(DevicePlugin).GetField("_isEnding", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            Assert(field != null, "_isEnding field exists");
+            field.SetValue(plugin, true);   // what End() leaves behind
+            Assert(plugin.IsEnding, "flag set as after End()");
+            plugin.ResetLifecycleForInit(); // first thing Init() does
+            Assert(!plugin.IsEnding, "Init must clear the ending flag so auto-enable can retry after a game switch");
+        }
 
         private static void TestRealFrames()
         {

@@ -289,10 +289,24 @@ namespace User.ActiveBeltTensioner
             return new DeviceControl(this);
         }
 
+        /// <summary>Clears the 'ending' flag left by a previous <see cref="End"/></summary>
+        /// <remarks>SimHub calls End() then Init() on the SAME instance at every game switch. Without this reset the start-up
+        /// auto-enable loop saw _isEnding == true and gave up at once ("Could not enable effects automatically ..."), so a
+        /// plugin that was not enabled yet never retried after a game change (found on the rig, 2026-11-28).</remarks>
+        internal void ResetLifecycleForInit()
+        {
+            _isEnding = false;
+        }
+
+        /// <summary>True between End() and the next Init() (internal for tests)</summary>
+        internal bool IsEnding => _isEnding;
+
         /// <summary>Called by SimHub to initialise the plugin</summary>
         public void Init(PluginManager pluginManager)
         {
             Logging.Current.Info("SABT: Initialising...");
+
+            ResetLifecycleForInit();
 
             // Obtain Game & Vehicle
             CurrentGame = (
