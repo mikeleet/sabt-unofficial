@@ -1,3 +1,26 @@
+# SABT Unofficial v2.0.2
+
+Bug-fix release on top of v2.0.1 (found in 1.5 h of logged driving on a real two-motor rig).
+
+- **A missed status reply no longer blanks the motor temperature or lifts thermal throttling.** The motor
+  temperature is only read by a status query every 3 s. One missed reply set the temperature to empty until the next
+  query of that motor succeeded. That took 3 to 15 s on the rig, because the 3 s slot was shared by all motors. While
+  it was empty, thermal throttling treated the motor as cold: an overheating motor got full torque again, and its
+  *Overheating* status was reset. Now:
+  - the last good reading is kept for up to 10 s;
+  - a failed query is retried after 250 ms;
+  - each motor has its own 3 s query timer;
+  - an unknown temperature keeps the current throttling.
+  New fault test: *Missed status replies keep temperature and thermal throttling*.
+- **New properties `SABT.MotorMissedReplies1..4`**: how many drive and status replies each mapped motor missed since
+  SimHub started. Compare the motors to find a bad cable or connector. On the test rig, one motor missed short bursts
+  of replies under load and the other none.
+
+Tests: 19/19 fault/soak tests (60 s soak with random faults, 0 unhandled exceptions), 78/78 Python tests.
+File version 0.9.0.4, informational version `0.9.0+unofficial-v2.0.2`. Settings, profiles and motor mappings from
+v2.0.x are used as they are.
+
+---
 # SABT Unofficial v2.0.1
 
 Bug-fix release on top of v2.0.0 (found while testing on a real two-motor rig).
